@@ -5,9 +5,31 @@ plugins {
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.roborazzi)
-  alias(libs.plugins.secrets)
 }
 
+fun readEnvValue(project: org.gradle.api.Project, key: String): String {
+  val envFile = project.rootProject.file(".env")
+  if (envFile.exists()) {
+    val properties = Properties()
+    envFile.inputStream().use { properties.load(it) }
+    val value = properties.getProperty(key)
+    if (!value.isNullOrBlank()) return value
+  }
+  val prop = project.findProperty(key)?.toString()
+  if (!prop.isNullOrBlank()) return prop
+  val env = System.getenv(key)
+  if (!env.isNullOrBlank()) return env
+  return ""
+}
+
+fun javaStringLiteral(value: String): String {
+  val escaped = value
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+    .replace("\n", "\\n")
+    .replace("\r", "\\r")
+  return "\"$escaped\""
+}
 
 android {
   namespace = "com.example"
@@ -17,8 +39,8 @@ android {
     applicationId = "com.streamforge"
     minSdk = 24
     targetSdk = 36
-    versionCode = 4
-    versionName = "1.3"
+    versionCode = 5
+    versionName = "1.4.0-beta.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -60,13 +82,13 @@ android {
   // Expose TMDB_API_KEY and SENTRY_DSN to Scraper and MainActivity
   buildTypes {
     getByName("debug") {
-      buildConfigField("String", "TMDB_API_KEY", "\"${project.findProperty("TMDB_API_KEY") ?: ""}\"")
-      buildConfigField("String", "SENTRY_DSN", "\"${project.findProperty("SENTRY_DSN") ?: ""}\"")
+      buildConfigField("String", "TMDB_API_KEY", javaStringLiteral(readEnvValue(project, "TMDB_API_KEY")))
+      buildConfigField("String", "SENTRY_DSN", javaStringLiteral(readEnvValue(project, "SENTRY_DSN")))
     }
     getByName("release") {
-      buildConfigField("String", "TMDB_API_KEY", "\"${project.findProperty("TMDB_API_KEY") ?: ""}\"")
-      buildConfigField("String", "SENTRY_DSN", "\"${project.findProperty("SENTRY_DSN") ?: ""}\"")
-      
+      buildConfigField("String", "TMDB_API_KEY", javaStringLiteral(readEnvValue(project, "TMDB_API_KEY")))
+      buildConfigField("String", "SENTRY_DSN", javaStringLiteral(readEnvValue(project, "SENTRY_DSN")))
+
       isCrunchPngs = false
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -77,12 +99,6 @@ android {
   testOptions { unitTests { isIncludeAndroidResources = true } }
 }
 
-// Configure the Secrets Gradle Plugin to use .env and .env.example files
-secrets {
-  propertiesFileName = ".env"
-  defaultPropertiesFileName = ".env.example"
-}
-
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
@@ -90,6 +106,8 @@ dependencies {
   implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
+  implementation(libs.androidx.appcompat)
+  implementation(libs.play.services.cast.framework)
   // implementation(libs.androidx.camera.camera2)
   // implementation(libs.androidx.camera.core)
   // implementation(libs.androidx.camera.lifecycle)

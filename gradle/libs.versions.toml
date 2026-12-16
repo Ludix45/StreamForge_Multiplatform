@@ -45,6 +45,8 @@ ktor = "2.3.12"
 kotlinx-serialization = "1.6.3"
 kamel = "0.9.3"
 sentry = "0.27.0"
+appcompat = "1.7.1"
+castFramework = "22.3.1"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -112,6 +114,8 @@ kamel-image = { module = "media.kamel:kamel-image", version.ref = "kamel" }
 
 # Sentry
 sentry-kmp = { module = "io.sentry:sentry-kotlin-multiplatform", version.ref = "sentry" }
+androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
+play-services-cast-framework = { group = "com.google.android.gms", name = "play-services-cast-framework", version.ref = "castFramework" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

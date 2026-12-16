@@ -33,6 +33,9 @@ class MainActivity : ComponentActivity() {
         
         // Inizializza Scraper con la API Key di TMDB
         com.example.data.network.Scraper.tmdbApiKey = BuildConfig.TMDB_API_KEY
+
+        // Inizializza il Cast SDK (Default Media Receiver) e ascolta le sessioni TV
+        com.example.cast.CastManager.init(applicationContext)
         
         // Aggiungi la funzione di poter girare lo schermo nell'app ovunque (in base al sensore dell'utente), 
         // tranne nel player (che viene bloccato e forzato al landscape all'interno di Screens.kt)

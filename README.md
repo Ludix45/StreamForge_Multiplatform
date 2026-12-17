@@ -31,7 +31,7 @@ StreamForge leverages advanced scraping technology and a robust playback engine 
 <!-- END_RELEASE_MSI -->
 
 <!-- START_RELEASE_APK -->
-[![Download Android APK](https://img.shields.io/badge/Download-Android%20.APK-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/1.4.0-beta.1/StreamForge-1.4.0-beta.1.apk)
+[![Download Android APK](https://img.shields.io/badge/Download-Android%20.APK-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/1.4.0-beta.2/StreamForge-1.4.0-beta.2.apk)
 <!-- END_RELEASE_APK -->
 
 *For other platforms (macOS, Linux), please check the [Releases](https://github.com/Ludix45/StreamForge_Multiplatform/releases) page.*

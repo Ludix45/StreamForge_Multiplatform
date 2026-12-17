@@ -57,6 +57,14 @@ object CastManager {
     @Volatile
     private var activeDlnaRequest: CastRequest? = null
 
+    /**
+     * When true the original stream URL is sent straight to the TV. The TV then
+     * downloads the stream by itself and the phone can be disconnected or turned
+     * off. Works only when the provider does not require custom HTTP headers.
+     */
+    @Volatile
+    private var directLink: Boolean = false
+
     private val sessionListener = object : SessionManagerListener<CastSession> {
         override fun onSessionStarted(session: CastSession, sessionId: String) {
             handleConnected(session)
@@ -115,7 +123,9 @@ object CastManager {
         }
         _connected.value = true
         _sessionId.value = session.sessionId ?: ""
-        appContext?.let { CastProxyService.start(it) }
+        if (!directLink) {
+            appContext?.let { CastProxyService.start(it) }
+        }
     }
 
     private fun handleDisconnected() {
@@ -138,10 +148,15 @@ object CastManager {
      * sent directly when the user picks a DLNA TV, while Cast starts loading as
      * soon as the Cast session is established.
      */
-    fun showDeviceChooser(activity: Activity, request: CastRequest): Boolean {
+    fun showDeviceChooser(
+        activity: Activity,
+        request: CastRequest,
+        direct: Boolean = false
+    ): Boolean {
+        directLink = direct
         init(activity)
         val applicationContext = activity.applicationContext
-        notifyInfo("Ricerca TV sulla rete...")
+        notifyInfo(if (direct) "Ricerca TV (link diretto)..." else "Ricerca TV sulla rete...")
         dlnaExecutor.execute {
             val multicastLock = acquireMulticastLock(applicationContext)
             val dlnaDevices = try {
@@ -229,10 +244,15 @@ object CastManager {
         val session = ctx.sessionManager.currentCastSession ?: return false
         val applicationContext = appContext ?: return false
         val client = session.remoteMediaClient ?: return false
-        val proxyUrl = CastProxyHolder.proxyUrlFor(applicationContext, streamUrl, provider)
-        if (proxyUrl == null) {
-            notifyError("Impossibile avviare il proxy di streaming: controlla la connessione Wi-Fi")
-            return false
+        val targetUrl = if (directLink) {
+            streamUrl
+        } else {
+            val proxyUrl = CastProxyHolder.proxyUrlFor(applicationContext, streamUrl, provider)
+            if (proxyUrl == null) {
+                notifyError("Impossibile avviare il proxy di streaming: controlla la connessione Wi-Fi")
+                return false
+            }
+            proxyUrl
         }
         val metadata = MediaMetadata(MediaMetadata.MEDIA_TYPE_MOVIE).apply {
             putString(MediaMetadata.KEY_TITLE, title)
@@ -240,7 +260,7 @@ object CastManager {
                 putString(MediaMetadata.KEY_SUBTITLE, subtitle)
             }
         }
-        val mediaInfo = MediaInfo.Builder(proxyUrl)
+        val mediaInfo = MediaInfo.Builder(targetUrl)
             .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
             .setContentType(CastMedia.contentType(streamUrl))
             .setMetadata(metadata)
@@ -265,10 +285,14 @@ object CastManager {
 
     private fun playDlna(device: DlnaDevice, request: CastRequest) {
         val app = appContext ?: return
-        val proxyUrl = CastProxyHolder.proxyUrlFor(app, request.streamUrl, request.provider)
-        if (proxyUrl == null) {
-            notifyError("Impossibile avviare il proxy di streaming: controlla la connessione Wi-Fi")
-            return
+        val useDirect = directLink
+        var proxyUrl: String? = null
+        if (!useDirect) {
+            proxyUrl = CastProxyHolder.proxyUrlFor(app, request.streamUrl, request.provider)
+            if (proxyUrl == null) {
+                notifyError("Impossibile avviare il proxy di streaming: controlla la connessione Wi-Fi")
+                return
+            }
         }
         stopActiveDlna(sendStop = true)
         if (_connected.value) {
@@ -279,16 +303,48 @@ object CastManager {
         activeDlnaDevice = device
         activeDlnaRequest = request
         _dlnaActive.value = true
-        CastProxyService.start(app)
+        if (!useDirect) {
+            CastProxyService.start(app)
+        } else {
+            stopLocalProxy()
+        }
         dlnaExecutor.execute {
             try {
-                dlnaClient.playMedia(
-                    device = device,
-                    mediaUrl = proxyUrl,
-                    title = request.title,
-                    mimeType = CastMedia.contentType(request.streamUrl),
-                    positionMs = request.positionMs
-                )
+                if (useDirect) {
+                    try {
+                        dlnaClient.playMedia(
+                            device = device,
+                            mediaUrl = request.streamUrl,
+                            title = request.title,
+                            mimeType = CastMedia.contentType(request.streamUrl),
+                            positionMs = request.positionMs
+                        )
+                    } catch (directError: Exception) {
+                        // The TV refused the direct URL (often a provider header
+                        // check). Fall back to the local proxy so playback starts.
+                        val fallbackUrl = CastProxyHolder.proxyUrlFor(app, request.streamUrl, request.provider)
+                            ?: throw directError
+                        directLink = false
+                        CastProxyService.start(app)
+                        runCatching { dlnaClient.stop(device) }
+                        dlnaClient.playMedia(
+                            device = device,
+                            mediaUrl = fallbackUrl,
+                            title = request.title,
+                            mimeType = CastMedia.contentType(request.streamUrl),
+                            positionMs = request.positionMs
+                        )
+                        notifyInfo("Link diretto rifiutato dalla TV: uso il proxy del telefono")
+                    }
+                } else {
+                    dlnaClient.playMedia(
+                        device = device,
+                        mediaUrl = proxyUrl!!,
+                        title = request.title,
+                        mimeType = CastMedia.contentType(request.streamUrl),
+                        positionMs = request.positionMs
+                    )
+                }
                 mainHandler.post {
                     Toast.makeText(app, "Riproduzione avviata su ${device.friendlyName}", Toast.LENGTH_SHORT).show()
                 }
@@ -309,21 +365,57 @@ object CastManager {
         val app = appContext ?: return
         val device = activeDlnaDevice ?: return
         if (!_dlnaActive.value) return
-        val proxyUrl = CastProxyHolder.proxyUrlFor(app, request.streamUrl, request.provider)
-        if (proxyUrl == null) {
-            notifyError("Impossibile aggiornare lo streaming sulla TV")
-            return
+        val direct = directLink
+        val mediaUrl = if (direct) {
+            request.streamUrl
+        } else {
+            val proxyUrl = CastProxyHolder.proxyUrlFor(app, request.streamUrl, request.provider)
+            if (proxyUrl == null) {
+                notifyError("Impossibile aggiornare lo streaming sulla TV")
+                return
+            }
+            proxyUrl
         }
         activeDlnaRequest = request
         dlnaExecutor.execute {
             try {
-                dlnaClient.playMedia(
-                    device = device,
-                    mediaUrl = proxyUrl,
-                    title = request.title,
-                    mimeType = CastMedia.contentType(request.streamUrl),
-                    positionMs = request.positionMs
-                )
+                try {
+                    dlnaClient.playMedia(
+                        device = device,
+                        mediaUrl = mediaUrl,
+                        title = request.title,
+                        mimeType = CastMedia.contentType(request.streamUrl),
+                        positionMs = request.positionMs
+                    )
+                } catch (firstError: Exception) {
+                    runCatching { dlnaClient.stop(device) }
+                    if (direct) {
+                        try {
+                            dlnaClient.playMedia(
+                                device = device,
+                                mediaUrl = request.streamUrl,
+                                title = request.title,
+                                mimeType = CastMedia.contentType(request.streamUrl),
+                                positionMs = request.positionMs
+                            )
+                        } catch (directError: Exception) {
+                            val fallbackUrl = CastProxyHolder.proxyUrlFor(app, request.streamUrl, request.provider)
+                                ?: throw directError
+                            directLink = false
+                            CastProxyService.start(app)
+                            dlnaClient.playMedia(
+                                device = device,
+                                mediaUrl = fallbackUrl,
+                                title = request.title,
+                                mimeType = CastMedia.contentType(request.streamUrl),
+                                positionMs = request.positionMs
+                            )
+                            notifyInfo("Link diretto rifiutato dalla TV: uso il proxy del telefono")
+                        }
+                    } else {
+                        throw firstError
+                    }
+                }
             } catch (e: Exception) {
                 notifyError("Aggiornamento della TV non riuscito: ${e.message ?: "errore DLNA"}")
             }

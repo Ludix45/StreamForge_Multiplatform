@@ -244,7 +244,18 @@ class DlnaClient(
         val body = "<InstanceID>0</InstanceID>" +
             "<CurrentURI>${DlnaXml.escape(mediaUrl)}</CurrentURI>" +
             "<CurrentURIMetaData>${DlnaXml.escape(didl)}</CurrentURIMetaData>"
-        soap(device, "SetAVTransportURI", body)
+        try {
+            soap(device, "SetAVTransportURI", body)
+        } catch (e: IOException) {
+            val message = e.message.orEmpty()
+            // Some TVs (e.g. LG webOS) reject the DIDL metadata with HTTP 500/400.
+            // Retry without metadata so the native player can still open the URL.
+            if (!message.contains("HTTP 500") && !message.contains("HTTP 400")) throw e
+            val fallbackBody = "<InstanceID>0</InstanceID>" +
+                "<CurrentURI>${DlnaXml.escape(mediaUrl)}</CurrentURI>" +
+                "<CurrentURIMetaData></CurrentURIMetaData>"
+            soap(device, "SetAVTransportURI", fallbackBody)
+        }
     }
 
     fun play(device: DlnaDevice) {

@@ -3148,6 +3148,43 @@ fun PlayerScreen(
                                     }
                                 )
                                 androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(s.player_cast_direct_tv, color = Color.White) },
+                                    onClick = {
+                                        showMirrorOptions = false
+                                        if (currentStreamUrl.isBlank()) {
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                castNotReadyText,
+                                                android.widget.Toast.LENGTH_SHORT
+                                            ).show()
+                                        } else {
+                                            val activity = context as? Activity
+                                            if (activity != null) {
+                                                castReloadKey++
+                                                val livePosition = runCatching { exoPlayer.currentPosition }.getOrDefault(0L)
+                                                val castPosition = if (livePosition > 0L) livePosition else resumePosition
+                                                com.example.cast.CastManager.showDeviceChooser(
+                                                    activity,
+                                                    com.example.cast.CastRequest(
+                                                        streamUrl = currentStreamUrl,
+                                                        provider = provider,
+                                                        title = castTitle.ifBlank { "StreamForge" },
+                                                        subtitle = castSubtitle,
+                                                        positionMs = castPosition
+                                                    ),
+                                                    direct = true
+                                                )
+                                            } else {
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    castNotReadyText,
+                                                    android.widget.Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    }
+                                )
+                                androidx.compose.material3.DropdownMenuItem(
                                     text = { Text(s.player_share_link, color = Color.White) },
                                     onClick = {
                                         showMirrorOptions = false

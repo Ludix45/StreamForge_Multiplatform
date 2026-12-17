@@ -39,8 +39,8 @@ android {
     applicationId = "com.streamforge"
     minSdk = 24
     targetSdk = 36
-    versionCode = 5
-    versionName = "1.4.0-beta.1"
+    versionCode = 6
+    versionName = "1.4.0-beta.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

@@ -136,6 +136,44 @@ class DlnaTest {
     }
 
     @Test
+    fun retriesSetAvTransportUriWithoutMetadataOnHttp500() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val bodies = Collections.synchronizedList(mutableListOf<String>())
+        server.createContext("/control") { exchange ->
+            val body = exchange.requestBody.readBytes().toString(Charsets.UTF_8)
+            bodies.add(body)
+            if (bodies.size == 1) {
+                val response = "UPnPError".toByteArray()
+                exchange.sendResponseHeaders(500, response.size.toLong())
+                exchange.responseBody.use { it.write(response) }
+            } else {
+                val response = "<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body/></s:Envelope>".toByteArray()
+                exchange.responseHeaders.add("Content-Type", "text/xml; charset=utf-8")
+                exchange.sendResponseHeaders(200, response.size.toLong())
+                exchange.responseBody.use { it.write(response) }
+            }
+        }
+        server.start()
+        try {
+            val port = server.address.port
+            val device = DlnaDevice(
+                friendlyName = "LG TV",
+                location = "http://127.0.0.1:$port/desc.xml",
+                controlUrl = "http://127.0.0.1:$port/control",
+                serviceType = "urn:schemas-upnp-org:service:AVTransport:1"
+            )
+            val client = DlnaClient(OkHttpClient())
+            client.setAvTransportUri(device, "http://192.168.1.20:9000/master.m3u8", "Test", "application/x-mpegURL")
+
+            assertEquals(2, bodies.size)
+            assertTrue(bodies[0].contains("DIDL-Lite"))
+            assertTrue(bodies[1].contains("<CurrentURIMetaData></CurrentURIMetaData>"))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun throwsWhenTvRejectsSoapAction() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/control") { exchange ->

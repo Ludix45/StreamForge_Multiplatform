@@ -67,6 +67,7 @@ interface StreamForgeStrings {
     val player_mirror_screen: String
     val player_share_link: String
     val player_cast_tv: String
+    val player_cast_direct_tv: String
     val player_cast_not_ready: String
     val player_subtitles_off: String
     val player_options: String
@@ -144,6 +145,7 @@ object ItalianStrings : StreamForgeStrings {
     override val player_mirror_screen = "Mirroring Schermo"
     override val player_share_link = "Condividi Link Web"
     override val player_cast_tv = "Trasmetti alla TV"
+    override val player_cast_direct_tv = "TV indipendente (link diretto)"
     override val player_cast_not_ready = "Stream non ancora pronto"
     override val player_subtitles_off = "Disattivati"
     override val player_options = "Menu Opzioni"
@@ -221,6 +223,7 @@ object EnglishStrings : StreamForgeStrings {
     override val player_mirror_screen = "Screen Mirroring"
     override val player_share_link = "Share Web Link"
     override val player_cast_tv = "Cast to TV"
+    override val player_cast_direct_tv = "TV independent (direct link)"
     override val player_cast_not_ready = "Stream is not ready yet"
     override val player_subtitles_off = "Off"
     override val player_options = "Options Menu"
@@ -298,6 +301,7 @@ object SpanishStrings : StreamForgeStrings {
     override val player_mirror_screen = "Pantalla espejo"
     override val player_share_link = "Compartir enlace web"
     override val player_cast_tv = "Enviar a la TV"
+    override val player_cast_direct_tv = "TV independiente (enlace directo)"
     override val player_cast_not_ready = "El stream aún no está listo"
     override val player_subtitles_off = "Desactivados"
     override val player_options = "Menú de opciones"
@@ -375,6 +379,7 @@ object FrenchStrings : StreamForgeStrings {
     override val player_mirror_screen = "Miroir de l'écran"
     override val player_share_link = "Partager le lien web"
     override val player_cast_tv = "Diffuser sur la TV"
+    override val player_cast_direct_tv = "TV indépendante (lien direct)"
     override val player_cast_not_ready = "Le flux n'est pas encore prêt"
     override val player_subtitles_off = "Désactivés"
     override val player_options = "Menu des options"

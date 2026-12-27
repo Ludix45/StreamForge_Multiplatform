@@ -753,6 +753,7 @@ private fun TvFavoritesScreen(viewModel: MainViewModel, onOpenDetails: () -> Uni
 private fun TvSettingsScreen(viewModel: MainViewModel) {
     val appLang by viewModel.appLanguage.collectAsStateWithLifecycle()
     val providerLang by viewModel.providerLanguage.collectAsStateWithLifecycle()
+    val strings = s
     var statusMsg by remember { mutableStateOf("") }
 
     Column(verticalArrangement = Arrangement.spacedBy(24.dp), modifier = Modifier.fillMaxSize()) {
@@ -778,11 +779,11 @@ private fun TvSettingsScreen(viewModel: MainViewModel) {
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TvPillButton(s.update_now, Icons.Default.Refresh, primary = true) {
-                viewModel.refreshDomainsAndApi { ok -> statusMsg = if (ok) s.update_success else s.update_error }
+                viewModel.refreshDomainsAndApi { ok -> statusMsg = if (ok) strings.update_success else strings.update_error }
             }
             TvPillButton(s.settings_reset_history, Icons.Default.Delete, primary = false) {
                 viewModel.clearHistory()
-                statusMsg = s.settings_reset_history
+                statusMsg = strings.settings_reset_history
             }
         }
 

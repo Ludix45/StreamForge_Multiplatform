@@ -39,10 +39,26 @@ android {
     applicationId = "com.streamforge"
     minSdk = 24
     targetSdk = 36
-    versionCode = 6
-    versionName = "1.4.0-beta.2"
+    versionCode = 7
+    versionName = "1.4.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+  }
+
+  flavorDimensions += "device"
+  productFlavors {
+    create("mobile") {
+      dimension = "device"
+      versionCode = 7
+      versionName = "1.4.1"
+    }
+    create("tv") {
+      dimension = "device"
+      applicationIdSuffix = ".tv"
+      versionCode = 1
+      versionName = "1.0.0"
+      resValue("string", "app_name", "StreamForge TV")
+    }
   }
 
   signingConfigs {

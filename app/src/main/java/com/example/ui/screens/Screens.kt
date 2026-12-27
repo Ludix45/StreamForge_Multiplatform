@@ -83,6 +83,7 @@ import com.example.ui.theme.ForgeOrange
 import com.example.ui.theme.SteelGrey
 import com.example.ui.theme.DarkBackgroundTr
 import com.example.ui.theme.SoftWhite
+import com.example.ui.theme.SubtleBorder
 import com.example.ui.LocalStreamForgeStrings
 import com.example.ui.ItalianStrings
 import com.example.ui.EnglishStrings
@@ -165,9 +166,14 @@ fun AppNavigator(viewModel: MainViewModel) {
                 bottomBar = {
                     if (currentScreen == Screen.SEARCH) {
                         NavigationBar(
-                            containerColor = DarkBackground,
-                            contentColor = Color.White,
-                            tonalElevation = 8.dp
+                            containerColor = DarkSurface,
+                            contentColor = SoftWhite,
+                            tonalElevation = 0.dp,
+                            modifier = Modifier.border(
+                                width = 1.dp,
+                                color = SubtleBorder,
+                                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                            )
                         ) {
                             NavigationBarItem(
                                 selected = selectedTab == Tab.HOME,
@@ -883,12 +889,13 @@ fun HomeCarousel(
             items(items) { item ->
                 val progressEntry = continueWatchingList.find { it.mediaId == item.id }
                 Card(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = DarkSurfaceVariant),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, SubtleBorder),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
                     modifier = Modifier
-                        .width(130.dp)
-                        .height(195.dp)
+                        .width(136.dp)
+                        .height(204.dp)
                         .clickable {
                             viewModel.selectMediaItem(item)
                             onNavigateToDetails()
@@ -901,7 +908,7 @@ fun HomeCarousel(
                         ) {
                             Text(
                                 text = item.name,
-                                color = Color.White,
+                                color = SoftWhite,
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 modifier = Modifier.padding(8.dp)
@@ -913,6 +920,26 @@ fun HomeCarousel(
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop
                         )
+
+                        item.voteAverage?.let { rating ->
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(6.dp)
+                                    .background(
+                                        Color.Black.copy(alpha = 0.72f),
+                                        RoundedCornerShape(8.dp)
+                                    )
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "★ ${String.format("%.1f", rating)}",
+                                    color = ForgeGold,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
 
                         if (progressEntry != null && progressEntry.durationMillis != null && progressEntry.durationMillis > 0) {
                             val progress =
@@ -1249,7 +1276,8 @@ fun FavoriteGridCard(
             .clickable { onClick() }
             .testTag("favorite_card_${item.id}"),
         colors = CardDefaults.cardColors(containerColor = DarkSurface),
-        shape = RoundedCornerShape(12.dp)
+        border = androidx.compose.foundation.BorderStroke(1.dp, SubtleBorder),
+        shape = RoundedCornerShape(16.dp)
     ) {
         Column {
             Box(

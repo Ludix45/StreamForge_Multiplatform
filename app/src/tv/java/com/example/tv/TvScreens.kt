@@ -35,6 +35,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -67,7 +69,11 @@ import com.example.data.network.DomainManager
 import com.example.ui.*
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.MainViewModel
+import com.example.update.AppUpdater
+import com.example.update.UpdateInfo
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.File
 
 private enum class TvTab { HOME, SEARCH, CONTINUE, FAVORITES, SETTINGS }
 private enum class TvScreen { MAIN, DETAILS, PLAYER }
@@ -94,6 +100,7 @@ fun StreamForgeTvApp(viewModel: MainViewModel) {
 
     var currentTab by remember { mutableStateOf(TvTab.HOME) }
     var currentScreen by remember { mutableStateOf(TvScreen.MAIN) }
+    var showUpdateGate by remember { mutableStateOf(true) }
     val activeStreamUrl by viewModel.activeStreamUrl.collectAsStateWithLifecycle()
 
     LaunchedEffect(activeStreamUrl) {
@@ -114,6 +121,9 @@ fun StreamForgeTvApp(viewModel: MainViewModel) {
     }
 
     CompositionLocalProvider(LocalStreamForgeStrings provides strings) {
+        if (showUpdateGate) {
+            TvUpdateOverlay(onDismiss = { showUpdateGate = false })
+        } else {
         when (currentScreen) {
             TvScreen.PLAYER -> TvPlayerScreen(
                 viewModel = viewModel,
@@ -165,6 +175,7 @@ fun StreamForgeTvApp(viewModel: MainViewModel) {
                     }
                 }
             }
+        }
         }
     }
 }
@@ -779,7 +790,7 @@ private fun TvSettingsScreen(viewModel: MainViewModel) {
             Text(statusMsg, color = ForgeOrange, fontSize = 15.sp)
         }
         Spacer(Modifier.weight(1f))
-        Text("StreamForge TV v1.0.0", color = SteelGrey, fontSize = 13.sp)
+        Text("StreamForge TV v${com.example.BuildConfig.VERSION_NAME}", color = SteelGrey, fontSize = 13.sp)
     }
 }
 
@@ -941,12 +952,186 @@ private fun TvPlayerScreen(viewModel: MainViewModel, onBack: () -> Unit) {
 }
 
 /* ==========================================================================================
+   STARTUP UPDATE SCREEN (10-FOOT, D-PAD FOCUS, THEME-MATCHED)
+   ========================================================================================== */
+private enum class TvUpdatePhase { CHECKING, AVAILABLE, DOWNLOADING, READY }
+
+@Composable
+private fun TvUpdateOverlay(onDismiss: () -> Unit) {
+    val strings = s
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val primaryFocus = remember { FocusRequester() }
+
+    var phase by remember { mutableStateOf(TvUpdatePhase.CHECKING) }
+    var info by remember { mutableStateOf<UpdateInfo?>(null) }
+    var downloaded by remember { mutableStateOf(0L) }
+    var total by remember { mutableStateOf(0L) }
+    var apkFile by remember { mutableStateOf<File?>(null) }
+    var needsPermission by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        val update = AppUpdater.checkForUpdate()
+        if (update == null) {
+            onDismiss()
+        } else {
+            info = update
+            total = update.sizeBytes
+            phase = TvUpdatePhase.AVAILABLE
+        }
+    }
+
+    LaunchedEffect(phase) {
+        if (phase == TvUpdatePhase.AVAILABLE || phase == TvUpdatePhase.READY) {
+            runCatching { primaryFocus.requestFocus() }
+        }
+    }
+
+    fun startDownload(update: UpdateInfo) {
+        scope.launch {
+            phase = TvUpdatePhase.DOWNLOADING
+            errorMessage = null
+            runCatching {
+                AppUpdater.downloadUpdate(context, update) { done, sum ->
+                    downloaded = done
+                    if (sum > 0) total = sum
+                }
+            }.onSuccess {
+                apkFile = it
+                phase = TvUpdatePhase.READY
+            }.onFailure {
+                errorMessage = it.message
+                phase = TvUpdatePhase.AVAILABLE
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier.fillMaxSize().background(DarkBackground).padding(48.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 980.dp)
+                .background(DarkSurface, RoundedCornerShape(28.dp))
+                .border(1.dp, SubtleBorder, RoundedCornerShape(28.dp))
+                .padding(horizontal = 56.dp, vertical = 44.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(22.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(84.dp)
+                    .background(AccentTint, CircleShape)
+                    .border(1.dp, AccentBorder, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.SystemUpdate, null, tint = ForgeOrange, modifier = Modifier.size(40.dp))
+            }
+
+            when (phase) {
+                TvUpdatePhase.CHECKING -> {
+                    Text(strings.update_screen_checking, color = SoftWhite, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                    CircularProgressIndicator(color = ForgeOrange, strokeWidth = 4.dp)
+                }
+
+                TvUpdatePhase.AVAILABLE -> {
+                    val update = info ?: return@Column
+                    Text(strings.update_screen_available, color = SoftWhite, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier
+                            .background(DarkSurfaceVariant, RoundedCornerShape(14.dp))
+                            .border(1.dp, SubtleBorder, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 24.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Text(com.example.BuildConfig.VERSION_NAME, color = SteelGrey, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                        Text("→", color = ForgeOrange, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Text(update.versionName, color = ForgeGold, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    }
+                    if (update.notes.isNotBlank()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(DarkSurfaceVariant, RoundedCornerShape(14.dp))
+                                .padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(strings.update_screen_whats_new, color = ForgeOrange, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text(update.notes, color = BodyWhite, fontSize = 16.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    Text(strings.update_screen_data_preserved, color = SteelGrey, fontSize = 15.sp, textAlign = TextAlign.Center)
+                    if (errorMessage != null) {
+                        Text("Errore: $errorMessage", color = CrimsonOffset, fontSize = 15.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        TvPillButton(
+                            strings.update_screen_install_now,
+                            Icons.Default.SystemUpdate,
+                            primary = true,
+                            onClick = { startDownload(update) },
+                            modifier = Modifier.focusRequester(primaryFocus)
+                        )
+                        TvPillButton(strings.update_screen_later, null, primary = false, onClick = onDismiss)
+                    }
+                }
+
+                TvUpdatePhase.DOWNLOADING -> {
+                    Text(strings.update_screen_downloading, color = SoftWhite, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                    val fraction = if (total > 0) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                    LinearProgressIndicator(
+                        progress = { fraction },
+                        color = ForgeOrange,
+                        trackColor = DarkSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth(0.7f).height(10.dp)
+                    )
+                    Text("${formatTvBytes(downloaded)} / ${formatTvBytes(total)}", color = SteelGrey, fontSize = 16.sp)
+                }
+
+                TvUpdatePhase.READY -> {
+                    Text(strings.update_screen_available, color = SoftWhite, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                    Text(strings.update_screen_data_preserved, color = SteelGrey, fontSize = 15.sp, textAlign = TextAlign.Center)
+                    if (needsPermission) {
+                        Text(strings.update_screen_allow_install, color = ForgeGold, fontSize = 16.sp, textAlign = TextAlign.Center)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        TvPillButton(
+                            strings.update_screen_install,
+                            Icons.Default.SystemUpdate,
+                            primary = true,
+                            onClick = {
+                                val file = apkFile ?: return@TvPillButton
+                                val started = runCatching { AppUpdater.installUpdate(context, file) }.getOrDefault(false)
+                                needsPermission = !started
+                            },
+                            modifier = Modifier.focusRequester(primaryFocus)
+                        )
+                        TvPillButton(strings.update_screen_later, null, primary = false, onClick = onDismiss)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatTvBytes(bytes: Long): String {
+    if (bytes <= 0) return "0 MB"
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1.0) String.format(java.util.Locale.US, "%.1f MB", mb)
+    else String.format(java.util.Locale.US, "%.0f KB", bytes / 1024.0)
+}
+
+/* ==========================================================================================
    SMALL SHARED TV UI PRIMITIVES
    ========================================================================================== */
 @Composable
-private fun TvPillButton(label: String, icon: ImageVector?, primary: Boolean, onClick: () -> Unit) {
+private fun TvPillButton(label: String, icon: ImageVector?, primary: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     TvFocusSurface(
         onClick = onClick,
+        modifier = modifier,
         shape = RoundedCornerShape(14.dp),
         containerColor = if (primary) ForgeOrange else DarkSurfaceVariant,
         focusedContainerColor = if (primary) ForgeGold else DarkSurfaceHighlight,

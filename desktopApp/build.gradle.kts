@@ -43,6 +43,8 @@ kotlin {
                 "**/ui/**",
                 "**/data/database/**",
                 "**/data/network/DomainManager.kt",
+                "**/update/**",
+                "**/cast/**",
             )
 
             dependencies {
@@ -74,8 +76,9 @@ compose.desktop {
         mainClass = "com.aistudio.streamforge.desktop.MainKt"
         
         // Inject secrets into the Desktop app
-        val sentryDsn = project.findProperty("SENTRY_DSN") ?: ""
-        val tmdbApiKey = project.findProperty("TMDB_API_KEY") ?: ""
+        val sentryDsn = project.findProperty("SENTRY_DSN") ?: System.getenv("SENTRY_DSN") ?: ""
+        val tmdbApiKey = project.findProperty("TMDB_API_KEY") ?: System.getenv("TMDB_API_KEY") ?: ""
+        val updateChannel = System.getenv("UPDATE_CHANNEL") ?: project.findProperty("UPDATE_CHANNEL")?.toString() ?: "stable"
         
         // Some Windows GPU/driver combinations render corrupt Skiko frames (white/black tiles).
         // Software Skia is slower but provides a stable, deterministic desktop UI.
@@ -84,14 +87,16 @@ compose.desktop {
             "-Dsun.java2d.d3d=false",
             "-Dsun.java2d.opengl=false",
             "-DSENTRY_DSN=$sentryDsn",
-            "-DTMDB_API_KEY=$tmdbApiKey"
+            "-DTMDB_API_KEY=$tmdbApiKey",
+            "-DUPDATE_CHANNEL=$updateChannel",
+            "-DAPP_VERSION=1.4.1"
         )
 
         nativeDistributions {
             // Gradle builds the package format supported by the current host OS.
             targetFormats(TargetFormat.Msi, TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.Dmg)
             packageName = "StreamForge"
-            packageVersion = "1.4.0"
+            packageVersion = "1.4.1"
             vendor = "StreamForge"
             description = "Desktop companion for StreamForge playback sources"
             val packagingDir = project.file("packagingDir")

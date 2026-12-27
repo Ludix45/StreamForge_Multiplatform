@@ -43,21 +43,30 @@ android {
     versionName = "1.4.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    buildConfigField(
+      "String",
+      "UPDATE_CHANNEL",
+      javaStringLiteral(readEnvValue(project, "UPDATE_CHANNEL").ifBlank { "stable" })
+    )
   }
 
   flavorDimensions += "device"
   productFlavors {
     create("mobile") {
       dimension = "device"
-      versionCode = 7
-      versionName = "1.4.1"
+      versionCode = 8
+      versionName = "1.4.2"
+      buildConfigField("String", "UPDATE_TAG_PREFIX", "\"android-v\"")
+      buildConfigField("String", "UPDATE_ASSET_KIND", "\"mobile\"")
     }
     create("tv") {
       dimension = "device"
       applicationIdSuffix = ".tv"
-      versionCode = 1
-      versionName = "1.0.0"
+      versionCode = 2
+      versionName = "1.0.1"
       resValue("string", "app_name", "StreamForge TV")
+      buildConfigField("String", "UPDATE_TAG_PREFIX", "\"tv-v\"")
+      buildConfigField("String", "UPDATE_ASSET_KIND", "\"tv\"")
     }
   }
 
@@ -93,6 +102,7 @@ android {
   buildFeatures {
     compose = true
     buildConfig = true
+    resValues = true
   }
   
   // Expose TMDB_API_KEY and SENTRY_DSN to Scraper and MainActivity

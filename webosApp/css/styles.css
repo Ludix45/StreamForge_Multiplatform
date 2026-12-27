@@ -558,3 +558,134 @@ html, body {
 .hidden {
   display: none !important;
 }
+
+/* =====================================================================
+   STARTUP UPDATE SCREEN (branch-matched updates, 10-foot themed)
+   ===================================================================== */
+.update-screen {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg);
+  padding: 64px;
+}
+
+.update-card {
+  width: 980px;
+  max-height: 920px;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 56px 64px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+  text-align: center;
+}
+
+.update-icon {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background: var(--accent-tint);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 44px;
+  font-weight: 700;
+}
+
+.update-title {
+  color: var(--text-primary);
+  font-size: 38px;
+  font-weight: 700;
+}
+
+.update-spinner {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 4px solid var(--surface-var);
+  border-top-color: var(--accent);
+  animation: update-spin 0.9s linear infinite;
+}
+
+@keyframes update-spin {
+  to { transform: rotate(360deg); }
+}
+
+.update-versions {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.update-version {
+  background: var(--surface-var);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 16px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.update-version span {
+  color: var(--text-muted);
+  font-size: 18px;
+}
+
+.update-version strong {
+  color: var(--text-secondary, #94A3B8);
+  font-size: 26px;
+}
+
+.update-version-new strong {
+  color: var(--accent-gold);
+}
+
+.update-arrow {
+  color: var(--accent);
+  font-size: 34px;
+  font-weight: 700;
+}
+
+.update-notes {
+  width: 100%;
+  background: var(--surface-var);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 24px 28px;
+  text-align: left;
+}
+
+.update-notes-title {
+  color: var(--accent);
+  font-size: 20px;
+  font-weight: 700;
+  margin-bottom: 10px;
+}
+
+.update-notes-body {
+  color: var(--text-body);
+  font-size: 22px;
+  white-space: pre-line;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.update-preserved {
+  color: var(--text-muted);
+  font-size: 21px;
+}
+
+.update-actions {
+  justify-content: center;
+  margin-top: 8px;
+}

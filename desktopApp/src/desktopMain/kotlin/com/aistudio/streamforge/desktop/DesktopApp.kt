@@ -89,6 +89,159 @@ private enum class Provider(val label: String, val shortCode: String) {
     }
 }
 
+private enum class DesktopUpdatePhase { CHECKING, AVAILABLE, DOWNLOADING, READY }
+
+/**
+ * Schermata di aggiornamento mostrata all'avvio (tema 60/30/10 Desktop).
+ * Controlla la branch corrispondente e scarica l'installer in modo riprendibile.
+ */
+@Composable
+private fun DesktopUpdateOverlay(strings: DesktopStrings, onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var phase by remember { mutableStateOf(DesktopUpdatePhase.CHECKING) }
+    var info by remember { mutableStateOf<DesktopUpdateInfo?>(null) }
+    var downloaded by remember { mutableStateOf(0L) }
+    var total by remember { mutableStateOf(0L) }
+    var installerFile by remember { mutableStateOf<java.io.File?>(null) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        val update = DesktopUpdater.checkForUpdate()
+        if (update == null) {
+            onDismiss()
+        } else {
+            info = update
+            total = update.sizeBytes
+            phase = DesktopUpdatePhase.AVAILABLE
+        }
+    }
+
+    fun startDownload(update: DesktopUpdateInfo) {
+        scope.launch {
+            phase = DesktopUpdatePhase.DOWNLOADING
+            errorMessage = null
+            runCatching {
+                DesktopUpdater.downloadUpdate(update) { done, sum ->
+                    downloaded = done
+                    if (sum > 0) total = sum
+                }
+            }.onSuccess {
+                installerFile = it
+                phase = DesktopUpdatePhase.READY
+            }.onFailure {
+                errorMessage = it.message
+                phase = DesktopUpdatePhase.AVAILABLE
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier.fillMaxSize().background(DesktopColors.Background).padding(32.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 620.dp)
+                .background(DesktopColors.Surface, RoundedCornerShape(24.dp))
+                .border(1.dp, DesktopColors.Border, RoundedCornerShape(24.dp))
+                .padding(horizontal = 40.dp, vertical = 36.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .background(DesktopColors.AccentTint, CircleShape)
+                    .border(1.dp, DesktopColors.AccentBorder, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.SystemUpdate, null, tint = DesktopColors.Accent, modifier = Modifier.size(34.dp))
+            }
+
+            when (phase) {
+                DesktopUpdatePhase.CHECKING -> {
+                    Text(strings.updateChecking, color = DesktopColors.TextPrimary, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+                    CircularProgressIndicator(color = DesktopColors.Accent, strokeWidth = 3.dp)
+                }
+
+                DesktopUpdatePhase.AVAILABLE -> {
+                    val update = info ?: return@Column
+                    Text(strings.updateAvailableTitle, color = DesktopColors.TextPrimary, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+                    Row(
+                        modifier = Modifier
+                            .background(DesktopColors.SurfaceVariant, RoundedCornerShape(12.dp))
+                            .border(1.dp, DesktopColors.Border, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(DesktopUpdater.currentVersion, color = DesktopColors.TextSecondary, style = MaterialTheme.typography.titleMedium)
+                        Text("→", color = DesktopColors.Accent, fontWeight = FontWeight.Bold)
+                        Text(update.versionName, color = DesktopColors.AccentGold, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                    }
+                    if (update.notes.isNotBlank()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(DesktopColors.SurfaceVariant, RoundedCornerShape(12.dp))
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(strings.updateWhatsNew, color = DesktopColors.Accent, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            Text(update.notes, color = DesktopColors.TextBody, style = MaterialTheme.typography.bodyMedium, maxLines = 7, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    Text(strings.updatePreservedNote, color = DesktopColors.TextSecondary, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                    if (errorMessage != null) {
+                        Text("Error: $errorMessage", color = DesktopColors.Danger, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                    }
+                    Button(
+                        onClick = { startDownload(update) },
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = DesktopColors.Accent, contentColor = DesktopColors.Background)
+                    ) { Text(strings.updateInstallNow, fontWeight = FontWeight.Bold) }
+                    TextButton(onClick = onDismiss) { Text(strings.updateLater, color = DesktopColors.TextSecondary) }
+                }
+
+                DesktopUpdatePhase.DOWNLOADING -> {
+                    Text(strings.updateDownloading, color = DesktopColors.TextPrimary, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+                    val fraction = if (total > 0) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                    LinearProgressIndicator(
+                        progress = { fraction },
+                        color = DesktopColors.Accent,
+                        trackColor = DesktopColors.SurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().height(8.dp)
+                    )
+                    Text("${desktopFormatBytes(downloaded)} / ${desktopFormatBytes(total)}", color = DesktopColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                }
+
+                DesktopUpdatePhase.READY -> {
+                    Text(strings.updateAvailableTitle, color = DesktopColors.TextPrimary, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+                    Text(strings.updatePreservedNote, color = DesktopColors.TextSecondary, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                    Button(
+                        onClick = {
+                            val file = installerFile ?: return@Button
+                            DesktopUpdater.launchInstaller(file)
+                        },
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = DesktopColors.Accent, contentColor = DesktopColors.Background)
+                    ) { Text(strings.updateInstall, fontWeight = FontWeight.Bold) }
+                    TextButton(onClick = onDismiss) { Text(strings.updateLater, color = DesktopColors.TextSecondary) }
+                }
+            }
+        }
+    }
+}
+
+private fun desktopFormatBytes(bytes: Long): String {
+    if (bytes <= 0) return "0 MB"
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1.0) String.format(java.util.Locale.US, "%.1f MB", mb)
+    else String.format(java.util.Locale.US, "%.0f KB", bytes / 1024.0)
+}
+
 /**
  * Full-featured Compose Desktop companion matching Android's features and
  * redesigned with the mobile-app-ui-design principles (60/30/10, 8pt grid,
@@ -99,6 +252,7 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
     val scope = rememberCoroutineScope()
 
     // Persisted settings mirroring Android MainViewModel
+    var showUpdateGate by remember { mutableStateOf(true) }
     var appLanguage by remember { mutableStateOf(DesktopLibraryStore.appLanguage()) }
     var providerLanguage by remember { mutableStateOf(DesktopLibraryStore.providerLanguage()) }
     var subtitleLanguage by remember { mutableStateOf(DesktopLibraryStore.subtitleLanguage()) }
@@ -292,6 +446,12 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
         DesktopLibraryStore.setProviderLanguage(newLang)
         Scraper.defaultProviderLanguage = newLang
         openDetails(selectedItemProvider, updated, selectedSeason?.number)
+    }
+
+    // Startup update screen (checks the matching branch before entering the app)
+    if (showUpdateGate) {
+        DesktopUpdateOverlay(strings = strings, onDismiss = { showUpdateGate = false })
+        return
     }
 
     // Show onboarding on first launch (matching Android)

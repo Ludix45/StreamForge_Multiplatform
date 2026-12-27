@@ -18,7 +18,9 @@
     playerZoomed: false,
     overlayVisible: true,
     overlayTimer: null,
-    toastTimer: null
+    toastTimer: null,
+    updateInfo: null,
+    updateState: null
   };
 
   function defaultState() {
@@ -355,8 +357,70 @@
       '</div></div></div>';
   }
 
+  function renderUpdate() {
+    var s = t();
+    var st = runtime.updateState || { phase: "checking" };
+    var body = "";
+    if (st.phase === "checking") {
+      body = '<div class="update-spinner"></div>' +
+        '<h1 class="update-title">' + esc(s.updateChecking) + '</h1>';
+    } else if (st.phase === "available" && runtime.updateInfo) {
+      var info = runtime.updateInfo;
+      var notes = info.notes
+        ? '<div class="update-notes"><div class="update-notes-title">' + esc(s.updateWhatsNew) + '</div>' +
+          '<div class="update-notes-body">' + esc(info.notes) + '</div></div>'
+        : '';
+      body = '<h1 class="update-title">' + esc(s.updateAvailable) + '</h1>' +
+        '<div class="update-versions">' +
+        '<div class="update-version"><span>' + esc(s.updateCurrentLabel) + '</span><strong>' + esc(window.SF_UPDATE.currentVersion) + '</strong></div>' +
+        '<div class="update-arrow">→</div>' +
+        '<div class="update-version update-version-new"><span>' + esc(s.updateNewLabel) + '</span><strong>' + esc(info.version) + '</strong></div>' +
+        '</div>' + notes +
+        '<p class="update-preserved">' + esc(s.updatePreserved) + '</p>' +
+        '<div class="btn-row update-actions">' +
+        '<button class="btn btn-primary focusable" data-action="update-now">' + esc(s.updateInstallNow) + '</button>' +
+        '<button class="btn focusable" data-action="update-later">' + esc(s.updateLater) + '</button>' +
+        '</div>';
+    } else if (st.phase === "downloaded") {
+      body = '<h1 class="update-title">' + esc(s.updateAvailable) + '</h1>' +
+        '<p class="update-preserved">' + esc(s.updateDownloadStarted) + '</p>' +
+        '<div class="btn-row update-actions">' +
+        '<button class="btn btn-primary focusable" data-action="update-later">' + esc(s.updateLater) + '</button>' +
+        '</div>';
+    }
+    return '<div class="update-screen"><div class="update-card">' +
+      '<div class="update-icon">↻</div>' + body + '</div></div>';
+  }
+
+  function dismissUpdate() {
+    runtime.updateState = null;
+    runtime.screen = "main";
+    render();
+    loadHome();
+  }
+
+  function startWebosUpdate() {
+    var info = runtime.updateInfo;
+    if (!info) return;
+    var a = document.createElement("a");
+    a.href = info.url;
+    a.target = "_blank";
+    a.download = info.name || "";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    runtime.updateState = { phase: "downloaded" };
+    render();
+  }
+
   function render() {
     var root = document.getElementById("app");
+    if (runtime.screen === "update") {
+      root.innerHTML = renderUpdate();
+      wireEvents();
+      focusFirst();
+      return;
+    }
     if (runtime.screen === "player") {
       root.innerHTML = renderPlayer();
       wirePlayer();
@@ -451,6 +515,12 @@
     document.querySelectorAll('[data-action="direct-play"]').forEach(function (el) {
       el.onclick = function () { promptDirectPlay("StreamForge", null); };
     });
+    document.querySelectorAll('[data-action="update-now"]').forEach(function (el) {
+      el.onclick = startWebosUpdate;
+    });
+    document.querySelectorAll('[data-action="update-later"]').forEach(function (el) {
+      el.onclick = dismissUpdate;
+    });
     document.querySelectorAll("[data-ep-url]").forEach(function (el) {
       el.onclick = function () {
         var url = el.getAttribute("data-ep-url");
@@ -522,7 +592,9 @@
   }
 
   function goBack() {
-    if (runtime.screen === "player") {
+    if (runtime.screen === "update") {
+      dismissUpdate();
+    } else if (runtime.screen === "player") {
       runtime.screen = runtime.selectedItem ? "details" : "main";
       render();
       focusFirst();
@@ -599,6 +671,27 @@
     }
   });
 
-  render();
-  loadHome();
+  function beginUpdateCheck() {
+    runtime.screen = "update";
+    runtime.updateState = { phase: "checking" };
+    render();
+    if (!window.SF_UPDATE) {
+      dismissUpdate();
+      return;
+    }
+    window.SF_UPDATE.check().then(function (info) {
+      if (runtime.screen !== "update") return;
+      if (info) {
+        runtime.updateInfo = info;
+        runtime.updateState = { phase: "available" };
+        render();
+      } else {
+        dismissUpdate();
+      }
+    }).catch(function () {
+      if (runtime.screen === "update") dismissUpdate();
+    });
+  }
+
+  beginUpdateCheck();
 })();

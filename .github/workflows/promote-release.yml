@@ -1,0 +1,68 @@
+name: Promote Release Asset
+on:
+  workflow_dispatch:
+    inputs:
+      source_tag:
+        description: 'Source pre-release tag to copy APK from'
+        required: true
+        type: string
+      target_tag:
+        description: 'Target release tag to create'
+        required: true
+        type: string
+      target_branch:
+        description: 'Target branch for the release tag'
+        required: true
+        default: 'main'
+        type: string
+      asset_name:
+        description: 'Output APK filename'
+        required: true
+        type: string
+      release_title:
+        description: 'Release title'
+        required: true
+        type: string
+      release_notes:
+        description: 'Release notes'
+        required: true
+        type: string
+      make_latest:
+        description: 'Mark as latest release'
+        required: true
+        default: true
+        type: boolean
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download source asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p dist
+          gh release download "${{ inputs.source_tag }}" -R "${{ github.repository }}" --pattern "*.apk" --dir dist
+          SRC_APK=$(ls dist/*.apk | head -n 1)
+          echo "Found source APK: $SRC_APK"
+          if [ "$SRC_APK" != "dist/${{ inputs.asset_name }}" ]; then
+            mv "$SRC_APK" "dist/${{ inputs.asset_name }}"
+          fi
+          ls -lh dist/
+
+      - name: Publish target release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          LATEST_FLAG="--latest=false"
+          if [ "${{ inputs.make_latest }}" = "true" ]; then
+            LATEST_FLAG="--latest"
+          fi
+          gh release create "${{ inputs.target_tag }}" "dist/${{ inputs.asset_name }}" \
+            -R "${{ github.repository }}" \
+            --target "${{ inputs.target_branch }}" \
+            $LATEST_FLAG \
+            --title "${{ inputs.release_title }}" \
+            --notes "${{ inputs.release_notes }}"

@@ -52,25 +52,34 @@ fun EmbeddedLibMpvPlayer(
     onNext: () -> Unit,
     hasNext: Boolean,
     isFullscreen: Boolean = false,
-    onToggleFullscreen: () -> Unit = {}
+    onToggleFullscreen: () -> Unit = {},
+    onCopyLink: (() -> Unit)? = null,
+    providerLanguage: String? = null,
+    onSwitchProviderLanguage: ((String, Long) -> Unit)? = null,
+    strings: DesktopStrings = DesktopItalianStrings
 ) {
     val latestBack by rememberUpdatedState(onBack)
     val latestNext by rememberUpdatedState(onNext)
     val latestProgress by rememberUpdatedState(onProgress)
     val latestUnavailable by rememberUpdatedState(onUnavailable)
     val latestToggleFullscreen by rememberUpdatedState(onToggleFullscreen)
+    val latestCopyLink by rememberUpdatedState(onCopyLink)
+    val latestSwitchLang by rememberUpdatedState(onSwitchProviderLanguage)
     val player = remember {
         LibMpvHost(
             { latestBack() },
             { latestNext() },
             { pos, dur -> latestProgress(pos, dur) },
             { latestUnavailable(it) },
-            { latestToggleFullscreen() }
+            { latestToggleFullscreen() },
+            { latestCopyLink?.invoke() },
+            { lang, pos -> latestSwitchLang?.invoke(lang, pos) },
+            strings
         )
     }
     DisposableEffect(player) { onDispose { player.release() } }
-    LaunchedEffect(url, title, headers, resumeAtMillis, hasNext) {
-        player.open(url, title, headers, resumeAtMillis, hasNext)
+    LaunchedEffect(url, title, headers, resumeAtMillis, hasNext, providerLanguage) {
+        player.open(url, title, headers, resumeAtMillis, hasNext, providerLanguage)
     }
     LaunchedEffect(isFullscreen) {
         player.setFullscreen(isFullscreen)
@@ -89,13 +98,16 @@ private interface LibMpvApi : Library {
     fun mpv_terminate_destroy(context: Pointer)
 }
 
-/** Player host with a heavyweight controller canvas that stays clickable on Windows. */
+/** Player host with a heavyweight controller canvas that stays clickable on Windows/Linux. */
 private class LibMpvHost(
     private val onBack: () -> Unit,
     private val onNext: () -> Unit,
     private val onProgress: (Long, Long) -> Unit,
     private val onUnavailable: (String) -> Unit,
     private val onToggleFullscreen: () -> Unit,
+    private val onCopyLink: () -> Unit,
+    private val onSwitchProviderLanguage: (String, Long) -> Unit,
+    private val strings: DesktopStrings,
 ) {
     private val video = MpvCanvas()
     private var api: LibMpvApi? = null
@@ -106,6 +118,8 @@ private class LibMpvHost(
     private var resumeAtMs = 0L
     private var paused = false
     private var muted = false
+    private var zoomed = false
+    private var currentProviderLang: String? = null
     private var audioTracks = mutableListOf<TrackInfo>()
     private var subtitleTracks = mutableListOf<TrackInfo>()
     
@@ -114,12 +128,15 @@ private class LibMpvHost(
     private var lastMouseMoveTime = System.currentTimeMillis()
     private val autoHideTimer = Timer(1000) { checkAutoHide() }
 
-    @Volatile private var status = "Preparazione player…"
+    @Volatile private var status = strings.loading
     private val released = AtomicBoolean(false)
 
     private lateinit var controls: JPanel
     private lateinit var playPauseBtn: JButton
+    private lateinit var nextBtn: JButton
     private lateinit var muteBtn: JButton
+    private lateinit var zoomBtn: JButton
+    private lateinit var langBtn: JButton
     private lateinit var volumeSlider: JSlider
     private lateinit var timeLabel: JLabel
     private lateinit var infoLabel: JLabel
@@ -163,15 +180,17 @@ private class LibMpvHost(
     }
 
     private fun createControls(): JPanel {
+        val bg = Color(0x0A, 0x0C, 0x10)
+        val accent = Color(0xFF, 0x6D, 0x00)
         val panel = JPanel(BorderLayout()).apply {
-            background = Color(0x10, 0x12, 0x18)
-            border = EmptyBorder(8, 16, 8, 16)
+            background = bg
+            border = EmptyBorder(8, 16, 12, 16)
         }
 
         // Seek Bar (Top)
         seekSlider = JSlider(0, 1000, 0).apply {
-            background = Color(0x10, 0x12, 0x18)
-            foreground = Color(0xFF, 0x79, 0x00)
+            background = bg
+            foreground = accent
             setUI(BasicSliderUI(this))
             addMouseListener(object : MouseAdapter() {
                 override fun mousePressed(e: MouseEvent) {
@@ -183,39 +202,40 @@ private class LibMpvHost(
         }
         panel.add(seekSlider, BorderLayout.NORTH)
 
-        val bottomRow = JPanel(FlowLayout(FlowLayout.LEFT, 12, 0)).apply {
-            background = Color(0x10, 0x12, 0x18)
+        val bottomRow = JPanel(FlowLayout(FlowLayout.LEFT, 8, 4)).apply {
+            background = bg
         }
 
         // Play/Pause
-        playPauseBtn = playerButton("▶") {
+        playPauseBtn = playerButton("▶", accent, Color(0x0A, 0x0C, 0x10)) {
             paused = !paused
             command("cycle pause")
             updateUI()
         }
         bottomRow.add(playPauseBtn)
 
-        // Indietro
+        // Back
         bottomRow.add(playerButton("←") { onBack() })
 
-        // Prossimo
-        bottomRow.add(playerButton("⏭") { onNext() })
+        // Next Episode
+        nextBtn = playerButton("⏭ ${strings.nextEpisode}") { onNext() }
+        bottomRow.add(nextBtn)
 
-        // Time Label
+        // Time Label (tabular monospace style)
         timeLabel = JLabel("00:00 / 00:00").apply {
-            foreground = Color(0xEE, 0xF2, 0xF8)
-            font = font.deriveFont(12f)
+            foreground = Color(0xF1, 0xF5, 0xF9)
+            font = Font(Font.MONOSPACED, Font.BOLD, 12)
         }
         bottomRow.add(timeLabel)
-        
+
         // Info Label
         infoLabel = JLabel("").apply {
-            foreground = Color(0xFF, 0x79, 0x00)
-            font = font.deriveFont(Font.BOLD, 12f)
+            foreground = accent
+            font = font.deriveFont(Font.BOLD, 13f)
         }
         bottomRow.add(infoLabel)
 
-        bottomRow.add(Box.createHorizontalStrut(20))
+        bottomRow.add(Box.createHorizontalStrut(12))
 
         // Mute
         muteBtn = playerButton("🔊") {
@@ -227,39 +247,39 @@ private class LibMpvHost(
 
         // Volume Slider
         volumeSlider = JSlider(0, 100, 100).apply {
-            preferredSize = Dimension(100, 20)
-            background = Color(0x10, 0x12, 0x18)
-            foreground = Color(0xFF, 0x79, 0x00)
+            preferredSize = Dimension(96, 20)
+            background = bg
+            foreground = accent
             addChangeListener {
                 command("set volume $value")
             }
         }
         bottomRow.add(volumeSlider)
 
-        bottomRow.add(Box.createHorizontalStrut(20))
+        bottomRow.add(Box.createHorizontalStrut(12))
 
         val darkRenderer = object : ListCellRenderer<String> {
             private val label = JLabel().apply {
                 isOpaque = true
-                border = EmptyBorder(4, 8, 4, 8)
+                border = EmptyBorder(6, 10, 6, 10)
             }
             override fun getListCellRendererComponent(list: JList<out String>?, value: String?, index: Int, isSelected: Boolean, cellHasFocus: Boolean): Component {
                 label.text = value
                 if (isSelected) {
-                    label.background = Color(0xFF, 0x79, 0x00)
-                    label.foreground = Color.BLACK
+                    label.background = accent
+                    label.foreground = Color(0x0A, 0x0C, 0x10)
                 } else {
-                    label.background = Color(0x29, 0x31, 0x3E)
-                    label.foreground = Color(0xF3, 0xF5, 0xF8)
+                    label.background = Color(0x1A, 0x20, 0x2C)
+                    label.foreground = Color(0xF1, 0xF5, 0xF9)
                 }
                 return label
             }
         }
 
         // Audio Dropdown
-        audioCombo = JComboBox<String>(arrayOf("Caricamento tracce...")).apply {
-            background = Color(0x29, 0x31, 0x3E)
-            foreground = Color(0xF3, 0xF5, 0xF8)
+        audioCombo = JComboBox<String>(arrayOf("${strings.audioPrefix}: ...")).apply {
+            background = Color(0x1A, 0x20, 0x2C)
+            foreground = Color(0xF1, 0xF5, 0xF9)
             renderer = darkRenderer
             addActionListener {
                 if (hasFocus()) {
@@ -275,9 +295,9 @@ private class LibMpvHost(
         bottomRow.add(audioCombo)
 
         // Subtitles Dropdown
-        subsCombo = JComboBox<String>(arrayOf("Sottotitoli: Off")).apply {
-            background = Color(0x29, 0x31, 0x3E)
-            foreground = Color(0xF3, 0xF5, 0xF8)
+        subsCombo = JComboBox<String>(arrayOf(strings.subtitlesOff)).apply {
+            background = Color(0x1A, 0x20, 0x2C)
+            foreground = Color(0xF1, 0xF5, 0xF9)
             renderer = darkRenderer
             addActionListener {
                 if (hasFocus()) {
@@ -297,27 +317,51 @@ private class LibMpvHost(
         }
         bottomRow.add(subsCombo)
 
-        bottomRow.add(Box.createHorizontalGlue())
-        
+        // Provider Language Switch (StreamingCommunity IT/EN)
+        langBtn = playerButton("IT") {
+            val current = currentProviderLang ?: return@playerButton
+            val target = if (current == "it") "en" else "it"
+            onSwitchProviderLanguage(target, positionMs)
+        }.apply { isVisible = false }
+        bottomRow.add(langBtn)
+
+        // Zoom / Fit Toggle
+        zoomBtn = playerButton(strings.zoomFit) {
+            toggleZoom()
+        }
+        bottomRow.add(zoomBtn)
+
+        // Copy stream URL
+        bottomRow.add(playerButton("⧉") { onCopyLink() })
+
         // Fullscreen
         fsBtn = playerButton("⛶") { onToggleFullscreen() }
         bottomRow.add(fsBtn)
-
-        /*
-        // Chiudi
-        bottomRow.add(playerButton("✕") { onBack() })
-        */
 
         panel.add(bottomRow, BorderLayout.CENTER)
         return panel
     }
 
-    private fun playerButton(icon: String, onClick: () -> Unit) = JButton(icon).apply {
-        background = Color(0x29, 0x31, 0x3E)
-        foreground = Color(0xF3, 0xF5, 0xF8)
+    private fun toggleZoom() {
+        zoomed = !zoomed
+        command("set panscan ${if (zoomed) "1.0" else "0.0"}")
+        EventQueue.invokeLater {
+            zoomBtn.text = if (zoomed) strings.zoomFill else strings.zoomFit
+        }
+    }
+
+    private fun playerButton(
+        icon: String,
+        bgColor: Color = Color(0x1A, 0x20, 0x2C),
+        fgColor: Color = Color(0xF1, 0xF5, 0xF9),
+        onClick: () -> Unit
+    ) = JButton(icon).apply {
+        background = bgColor
+        foreground = fgColor
         isBorderPainted = false
         isFocusPainted = false
-        font = font.deriveFont(Font.PLAIN, 16f)
+        border = EmptyBorder(6, 12, 6, 12)
+        font = font.deriveFont(Font.BOLD, 13f)
         addActionListener { onClick() }
     }
 
@@ -434,6 +478,8 @@ private class LibMpvHost(
         
         video.addKeyListener(object : java.awt.event.KeyAdapter() {
             override fun keyPressed(e: java.awt.event.KeyEvent) {
+                lastMouseMoveTime = System.currentTimeMillis()
+                if (!controlsVisible) setControlsVisibility(true)
                 when (e.keyCode) {
                     java.awt.event.KeyEvent.VK_ESCAPE -> {
                         if (isFullscreen) onToggleFullscreen() else onBack()
@@ -444,6 +490,23 @@ private class LibMpvHost(
                         command("cycle pause")
                         updateUI()
                     }
+                    java.awt.event.KeyEvent.VK_LEFT -> command("seek -10")
+                    java.awt.event.KeyEvent.VK_RIGHT -> command("seek 10")
+                    java.awt.event.KeyEvent.VK_UP -> {
+                        val nextVol = (volumeSlider.value + 5).coerceAtMost(100)
+                        EventQueue.invokeLater { volumeSlider.value = nextVol }
+                    }
+                    java.awt.event.KeyEvent.VK_DOWN -> {
+                        val nextVol = (volumeSlider.value - 5).coerceAtLeast(0)
+                        EventQueue.invokeLater { volumeSlider.value = nextVol }
+                    }
+                    java.awt.event.KeyEvent.VK_M -> {
+                        muted = !muted
+                        command("cycle mute")
+                        updateUI()
+                    }
+                    java.awt.event.KeyEvent.VK_F -> onToggleFullscreen()
+                    java.awt.event.KeyEvent.VK_Z -> toggleZoom()
                 }
             }
         })
@@ -454,8 +517,21 @@ private class LibMpvHost(
     }
 
     /** Opens one stream using an in-process libmpv context, never an external mpv.exe process. */
-    fun open(url: String, title: String, headers: Map<String, String>, resumeAtMillis: Long, hasNext: Boolean) {
-        EventQueue.invokeLater { infoLabel.text = title }
+    fun open(
+        url: String,
+        title: String,
+        headers: Map<String, String>,
+        resumeAtMillis: Long,
+        hasNext: Boolean,
+        providerLanguage: String? = null
+    ) {
+        currentProviderLang = providerLanguage
+        EventQueue.invokeLater {
+            infoLabel.text = title
+            nextBtn.isVisible = hasNext
+            langBtn.isVisible = providerLanguage != null
+            if (providerLanguage != null) langBtn.text = providerLanguage.uppercase()
+        }
         if (released.get()) return
         resumeAtMs = resumeAtMillis.coerceAtLeast(0)
         status = "Caricamento MPV integrato…"

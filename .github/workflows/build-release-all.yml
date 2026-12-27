@@ -1,0 +1,195 @@
+name: Build & Release All Platforms
+
+on:
+  push:
+    branches:
+      - Test
+  workflow_dispatch:
+    inputs:
+      publish_releases:
+        description: 'Publish per-platform pre-releases to GitHub Releases'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    name: Build Android Mobile & TV APKs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Mobile (1.4.1) & TV (1.0.0) APKs
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleMobileRelease :app:assembleTvRelease --no-daemon --stacktrace
+
+      - name: Stage APK outputs
+        run: |
+          mkdir -p dist-android
+          MOBILE_APK=$(find app/build/outputs/apk/mobile/release -name "*.apk" | head -n 1)
+          TV_APK=$(find app/build/outputs/apk/tv/release -name "*.apk" | head -n 1)
+          cp "$MOBILE_APK" dist-android/StreamForge-Android-1.4.1.apk
+          cp "$TV_APK" dist-android/StreamForge-TV-1.0.0.apk
+          ls -lh dist-android/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apks
+          path: dist-android/*.apk
+
+  build-desktop-linux:
+    name: Build Desktop Linux DEB (1.4.0)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Package Desktop DEB
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :desktopApp:packageDeb --no-daemon --stacktrace
+
+      - name: Stage DEB output
+        run: |
+          mkdir -p dist-desktop-linux
+          DEB_FILE=$(find desktopApp/build/compose/binaries -name "*.deb" | head -n 1)
+          cp "$DEB_FILE" dist-desktop-linux/StreamForge-Desktop-1.4.0.deb
+          ls -lh dist-desktop-linux/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-linux
+          path: dist-desktop-linux/*.deb
+
+  build-desktop-windows:
+    name: Build Desktop Windows MSI (1.4.0)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Package Desktop MSI
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+        run: |
+          .\gradlew.bat :desktopApp:packageMsi --no-daemon --stacktrace
+
+      - name: Stage MSI output
+        shell: bash
+        run: |
+          mkdir -p dist-desktop-win
+          MSI_FILE=$(find desktopApp/build/compose/binaries -name "*.msi" | head -n 1)
+          cp "$MSI_FILE" dist-desktop-win/StreamForge-Desktop-1.4.0.msi
+          ls -lh dist-desktop-win/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows
+          path: dist-desktop-win/*.msi
+
+  build-webos:
+    name: Package LG webOS IPK (1.0.0)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install webOS CLI & package IPK
+        run: |
+          npm install -g @webos-tools/cli
+          mkdir -p dist-webos
+          ares-package webosApp -o dist-webos --no-minify
+          ls -lh dist-webos/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: webos-ipk
+          path: dist-webos/*.ipk
+
+  publish-releases:
+    name: Publish Per-Platform Pre-Releases
+    needs: [build-android, build-desktop-linux, build-desktop-windows, build-webos]
+    if: github.event_name == 'push' || inputs.publish_releases == true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Inspect artifacts
+        run: find artifacts -type f -ls
+
+      - name: Create or update per-platform pre-releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          publish_rel() {
+            local tag="$1"
+            local title="$2"
+            local notes="$3"
+            shift 3
+            if gh release view "$tag" -R "${{ github.repository }}" >/dev/null 2>&1; then
+              gh release upload "$tag" "$@" -R "${{ github.repository }}" --clobber
+            else
+              gh release create "$tag" "$@" \
+                -R "${{ github.repository }}" \
+                --target "${{ github.ref_name }}" \
+                --prerelease \
+                --title "$title" \
+                --notes "$notes"
+            fi
+          }
+
+          publish_rel "android-v1.4.1" \
+            "StreamForge Android 1.4.1" \
+            "Pre-release Android Mobile dal branch \`Test\` (prosegue da \`1.4.0\`, versionCode 7). Redesign grafico ispirato a \`mobile-app-ui-design\` (palette 60/30/10 Obsidian/Slate/Forge Orange, griglia 8pt, badge rating, card arrotondate con bordi sottili, barra di navigazione aggiornata)." \
+            artifacts/android-apks/StreamForge-Android-1.4.1.apk
+
+          publish_rel "tv-v1.0.0" \
+            "StreamForge Android TV 1.0.0" \
+            "Prima release dedicata ad Android TV (\`LEANBACK_LAUNCHER\`, versionCode 1, package \`com.streamforge.tv\`). UI 10-foot con navigazione D-pad, focus ring Forge Orange con zoom fluido, Hero banner, caroselli, ricerca, dettagli ed ExoPlayer controllabile da telecomando." \
+            artifacts/android-apks/StreamForge-TV-1.0.0.apk
+
+          publish_rel "desktop-v1.4.0" \
+            "StreamForge Desktop 1.4.0" \
+            "Pre-release Desktop (prosegue da \`1.3.0\`). Parità completa con Android: onboarding 3 step, multilingua (IT/EN/ES/FR), Hero banner, caroselli Azione/Commedia/Consigliati, ricerca intelligente con chip provider/recenti/suggerimenti, dettagli con trama/backdrop/rating e switch lingua IT/EN, player MPV potenziato (zoom, copia link, scorciatoie da tastiera, switch lingua), impostazioni complete e grafica \`mobile-app-ui-design\`." \
+            artifacts/desktop-windows/StreamForge-Desktop-1.4.0.msi \
+            artifacts/desktop-linux/StreamForge-Desktop-1.4.0.deb
+
+          publish_rel "webos-v1.0.0" \
+            "StreamForge LG webOS 1.0.0" \
+            "Prima release per TV LG webOS (\`com.streamforge.webos\`). UI 10-foot 1920×1080 con navigazione telecomando e tasti media LG, grafica \`mobile-app-ui-design\`, supporto multilingua (IT/EN/ES/FR), doppia modalità (Server StreamForge oppure TMDB + link HLS diretto), preferiti e ripresa visione in \`localStorage\`." \
+            artifacts/webos-ipk/com.streamforge.webos_1.0.0_all.ipk

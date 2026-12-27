@@ -1,61 +1,60 @@
 package com.aistudio.streamforge.desktop
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.key
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.useResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.WindowState
+import androidx.compose.ui.awt.SwingPanel
 import com.example.data.model.Episode
 import com.example.data.model.MediaItem
 import com.example.data.model.Season
@@ -63,69 +62,139 @@ import com.example.data.network.DomainManager
 import com.example.data.network.HttpClient
 import com.example.data.network.Scraper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.awt.Desktop
-import java.net.URI
-import java.net.URL
-import javax.imageio.ImageIO
 import okhttp3.Request
+import java.awt.Desktop
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
+import javax.imageio.ImageIO
 import javax.swing.JEditorPane
 import javax.swing.event.HyperlinkEvent
-import androidx.compose.ui.awt.SwingPanel
 
-
-import androidx.compose.ui.window.WindowPlacement
-import androidx.compose.ui.window.WindowState
-
-/** Pages available in the desktop companion. They mirror the Android navigation model. */
+/** Pages mirroring the Android navigation architecture. */
 private enum class DesktopPage { HOME, SEARCH, CONTINUE, FAVORITES, SETTINGS, DETAILS, PLAYER }
 
-/** Provider identifiers are persisted with library items, rather than inferred from a title. */
-private enum class Provider(val label: String) {
-    STREAMING_COMMUNITY("StreamingCommunity"), ANIME_UNITY("AnimeUnity"), ANIME_WORLD("AnimeWorld"), EURO_STREAMING(
-        "EuroStreaming"
-    ),
-    CINEZO("Cinezo");
+/** Supported providers persisted with library items. */
+private enum class Provider(val label: String, val shortCode: String) {
+    STREAMING_COMMUNITY("StreamingCommunity", "SC"),
+    ANIME_UNITY("AnimeUnity", "AU"),
+    ANIME_WORLD("AnimeWorld", "AW"),
+    EURO_STREAMING("EuroStreaming", "ES"),
+    CINEZO("Cinezo", "CZ");
 
     companion object {
         fun from(value: String) = entries.firstOrNull { it.label == value } ?: STREAMING_COMMUNITY
     }
 }
 
-/** Owns navigation and provider calls while preserving Android scraper logic verbatim. */
+/**
+ * Full-featured Compose Desktop companion matching Android's features and
+ * redesigned with the mobile-app-ui-design principles (60/30/10, 8pt grid,
+ * clear visual hierarchy, smarter search, rich empty states, onboarding).
+ */
 @Composable
 fun StreamForgeDesktopApp(windowState: WindowState) {
     val scope = rememberCoroutineScope()
-    
-    // Inizializza Sentry per il Desktop
-    LaunchedEffect(Unit) {
-        val dsn = System.getProperty("SENTRY_DSN") ?: ""
-        val tmdbKey = System.getProperty("TMDB_API_KEY") ?: ""
-        com.aistudio.streamforge.SentryManager.init(null, dsn)
-        com.example.data.network.Scraper.tmdbApiKey = tmdbKey
-    }
+
+    // Persisted settings mirroring Android MainViewModel
+    var appLanguage by remember { mutableStateOf(DesktopLibraryStore.appLanguage()) }
+    var providerLanguage by remember { mutableStateOf(DesktopLibraryStore.providerLanguage()) }
+    var subtitleLanguage by remember { mutableStateOf(DesktopLibraryStore.subtitleLanguage()) }
+    var onboardingDone by remember { mutableStateOf(DesktopLibraryStore.isOnboardingCompleted()) }
+    var customTmdbKey by remember { mutableStateOf(DesktopLibraryStore.customTmdbKey()) }
+    val strings = remember(appLanguage) { desktopStringsFor(appLanguage) }
 
     var page by remember { mutableStateOf(DesktopPage.HOME) }
     var previousPage by remember { mutableStateOf(DesktopPage.HOME) }
     var selectedProvider by remember { mutableStateOf(Provider.STREAMING_COMMUNITY) }
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var hasSearched by remember { mutableStateOf(false) }
+    var isSearching by remember { mutableStateOf(false) }
+    var searchError by remember { mutableStateOf<String?>(null) }
+    var recentSearches by remember { mutableStateOf(DesktopLibraryStore.recentSearches()) }
+
     var homeMovies by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var homeSeries by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var homeAction by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var homeComedy by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var recommended by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var isHomeLoading by remember { mutableStateOf(true) }
+    var homeError by remember { mutableStateOf<String?>(null) }
+
     var selectedItem by remember { mutableStateOf<MediaItem?>(null) }
     var selectedItemProvider by remember { mutableStateOf(Provider.STREAMING_COMMUNITY) }
     var seasons by remember { mutableStateOf<List<Season>>(emptyList()) }
     var episodes by remember { mutableStateOf<List<Episode>>(emptyList()) }
     var selectedSeason by remember { mutableStateOf<Season?>(null) }
+    var isLoadingDetails by remember { mutableStateOf(false) }
+    var detailsError by remember { mutableStateOf<String?>(null) }
+
     var currentEntry by remember { mutableStateOf<LibraryEntry?>(null) }
     var playbackUrl by remember { mutableStateOf<String?>(null) }
     var favorites by remember { mutableStateOf(DesktopLibraryStore.favorites()) }
     var continued by remember { mutableStateOf(DesktopLibraryStore.continueWatching()) }
-    var recommended by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var status by remember { mutableStateOf("Pronto") }
+    var status by remember { mutableStateOf(strings.ready) }
+    var toastMessage by remember { mutableStateOf<String?>(null) }
+
+    fun applyScraperSettings() {
+        val buildTmdb = System.getProperty("TMDB_API_KEY") ?: ""
+        Scraper.tmdbApiKey = customTmdbKey.ifBlank { buildTmdb }
+        Scraper.apiLanguage = tmdbLocaleFor(appLanguage)
+        Scraper.defaultProviderLanguage = providerLanguage
+    }
+
+    fun showToast(msg: String) {
+        toastMessage = msg
+        status = msg
+    }
+
+    // Auto-dismiss transient toast
+    LaunchedEffect(toastMessage) {
+        if (toastMessage != null) {
+            kotlinx.coroutines.delay(3200)
+            toastMessage = null
+        }
+    }
+
+    fun loadHomeData() = scope.launch {
+        isHomeLoading = true
+        homeError = null
+        applyScraperSettings()
+        runCatching {
+            val moviesDef = async { runCatching { Scraper.getTrending(true) }.getOrDefault(emptyList()) }
+            val seriesDef = async { runCatching { Scraper.getTrending(false) }.getOrDefault(emptyList()) }
+            val actionDef = async { runCatching { Scraper.getMoviesByGenre(28) }.getOrDefault(emptyList()) }
+            val comedyDef = async { runCatching { Scraper.getMoviesByGenre(35) }.getOrDefault(emptyList()) }
+            homeMovies = moviesDef.await()
+            homeSeries = seriesDef.await()
+            homeAction = actionDef.await()
+            homeComedy = comedyDef.await()
+
+            val history = DesktopLibraryStore.history()
+            recommended = if (history.isNotEmpty()) {
+                val base = history.first().item
+                runCatching { Scraper.getRecommendations(base.id, base.isMovie) }.getOrDefault(emptyList()).take(15)
+            } else emptyList()
+
+            if (homeMovies.isEmpty() && homeSeries.isEmpty() && homeAction.isEmpty() && homeComedy.isEmpty()) {
+                homeError = strings.homeLoadError
+            }
+        }.onFailure {
+            homeError = strings.homeLoadError
+        }
+        isHomeLoading = false
+    }
+
+    // Initialize Sentry and scraper settings once
+    LaunchedEffect(Unit) {
+        val dsn = System.getProperty("SENTRY_DSN") ?: ""
+        com.aistudio.streamforge.SentryManager.init(null, dsn)
+        applyScraperSettings()
+        loadHomeData()
+    }
 
     fun navigateTo(newPage: DesktopPage) {
         if (page != newPage) {
@@ -134,99 +203,145 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
         }
     }
 
-    /** Resolves a title/episode and records it before the embedded player starts. */
-    fun play(entry: LibraryEntry) = scope.launch {
-        status = "Risoluzione stream…"
-        playbackUrl = runCatching { resolve(entry) }.onFailure {
-            status = "Riproduzione non disponibile: ${it.message}"
-        }.getOrNull()
-        if (playbackUrl != null) {
-            currentEntry = entry
-            DesktopLibraryStore.saveProgress(entry)
-            continued = DesktopLibraryStore.continueWatching()
-            
-            // Log Play to Sentry
-            com.aistudio.streamforge.SentryManager.logContentPlay(entry.item.name, entry.provider, entry.item.type)
-
-            // Reload recommendations after playing
-            val history = DesktopLibraryStore.history()
-            if (history.isNotEmpty()) {
-                val base = history.first().item
-                recommended = runCatching { Scraper.getRecommendations(base.id, base.isMovie) }.getOrDefault(emptyList()).take(15)
-            }
-            navigateTo(DesktopPage.PLAYER)
-        }
-    }
-
     fun copyToClipboard(text: String) {
         val selection = StringSelection(text)
         Toolkit.getDefaultToolkit().systemClipboard.setContents(selection, selection)
     }
 
-    /** Opens details and lazily retrieves seasons where that provider exposes them. */
-    fun openDetails(provider: Provider, item: MediaItem) = scope.launch {
-        status = "Caricamento dettagli…"
-        val enrichedItem = Scraper.enrichWithTMDB(item)
-        selectedItem = enrichedItem; selectedItemProvider = provider; selectedSeason = null; episodes =
-        emptyList()
-        seasons = runCatching { loadSeasons(provider, enrichedItem) }.getOrDefault(emptyList())
-        selectedSeason = seasons.firstOrNull()
-        episodes = selectedSeason?.let { season ->
-            runCatching { loadEpisodes(provider, enrichedItem, season) }.getOrDefault(emptyList())
-        }.orEmpty()
-        status = "Pronto"; navigateTo(DesktopPage.DETAILS)
+    fun performSearch(rawQuery: String = query, provider: Provider = selectedProvider) = scope.launch {
+        val trimmed = rawQuery.trim()
+        if (trimmed.isEmpty()) return@launch
+        query = trimmed
+        selectedProvider = provider
+        isSearching = true
+        hasSearched = true
+        searchError = null
+        status = strings.searching
+        DesktopLibraryStore.addRecentSearch(trimmed)
+        recentSearches = DesktopLibraryStore.recentSearches()
+        applyScraperSettings()
+        results = runCatching { search(provider, trimmed) }.onFailure {
+            searchError = "${strings.searchError}: ${it.message}"
+            showToast("${strings.searchError}: ${it.message}")
+        }.getOrDefault(emptyList())
+        status = strings.resultsCount(results.size)
+        isSearching = false
+        com.aistudio.streamforge.SentryManager.logSearch(trimmed, provider.label)
     }
 
-    LaunchedEffect(Unit) {
-        // The home is useful immediately and does not depend on a manual search.
-        homeMovies = runCatching { Scraper.getTrending(true) }.getOrDefault(emptyList())
-        homeSeries = runCatching { Scraper.getTrending(false) }.getOrDefault(emptyList())
-        
-        val history = DesktopLibraryStore.history()
-        if (history.isNotEmpty()) {
-            val base = history.first().item
-            recommended = runCatching { Scraper.getRecommendations(base.id, base.isMovie) }.getOrDefault(emptyList()).take(15)
+    /** Resolves a title/episode and records it before the embedded player starts. */
+    fun play(entry: LibraryEntry) = scope.launch {
+        status = strings.resolvingStream
+        applyScraperSettings()
+        val resolved = runCatching { resolve(entry) }.onFailure {
+            showToast("${strings.playbackUnavailable}: ${it.message}")
+        }.getOrNull()
+        if (resolved != null) {
+            playbackUrl = resolved
+            currentEntry = entry
+            DesktopLibraryStore.saveProgress(entry)
+            continued = DesktopLibraryStore.continueWatching()
+            com.aistudio.streamforge.SentryManager.logContentPlay(entry.item.name, entry.provider, entry.item.type)
+            val history = DesktopLibraryStore.history()
+            if (history.isNotEmpty()) {
+                val base = history.first().item
+                recommended = runCatching { Scraper.getRecommendations(base.id, base.isMovie) }
+                    .getOrDefault(emptyList()).take(15)
+            }
+            navigateTo(DesktopPage.PLAYER)
         }
     }
 
-    // Never silently replace MPV with VLC: a different engine hides the real cause of a failure.
+    /** Opens details and enriches metadata with TMDB (overview, backdrop, rating). */
+    fun openDetails(provider: Provider, item: MediaItem, preferredSeason: Int? = null) = scope.launch {
+        isLoadingDetails = true
+        detailsError = null
+        status = strings.loadingDetails
+        selectedItem = item
+        selectedItemProvider = provider
+        seasons = emptyList()
+        episodes = emptyList()
+        selectedSeason = null
+        navigateTo(DesktopPage.DETAILS)
+
+        applyScraperSettings()
+        val enrichedItem = runCatching { Scraper.enrichWithTMDB(item) }.getOrDefault(item)
+        selectedItem = enrichedItem
+        if (!enrichedItem.isMovie) {
+            val loadedSeasons = runCatching { loadSeasons(provider, enrichedItem) }
+                .onFailure { detailsError = it.message }
+                .getOrDefault(emptyList())
+            seasons = loadedSeasons
+            val targetSeason = preferredSeason?.let { num -> loadedSeasons.firstOrNull { it.number == num } }
+                ?: loadedSeasons.firstOrNull()
+            selectedSeason = targetSeason
+            episodes = targetSeason?.let { s ->
+                runCatching { loadEpisodes(provider, enrichedItem, s) }.getOrDefault(emptyList())
+            }.orEmpty()
+        }
+        isLoadingDetails = false
+        status = strings.ready
+    }
+
+    /** Switch catalog language (IT / EN) on StreamingCommunity without leaving Details. */
+    fun switchDetailsLanguage(newLang: String) {
+        val current = selectedItem ?: return
+        if (current.providerLanguage == newLang) return
+        val updated = current.copy(providerLanguage = newLang)
+        providerLanguage = newLang
+        DesktopLibraryStore.setProviderLanguage(newLang)
+        Scraper.defaultProviderLanguage = newLang
+        openDetails(selectedItemProvider, updated, selectedSeason?.number)
+    }
+
+    // Show onboarding on first launch (matching Android)
+    if (!onboardingDone) {
+        DesktopOnboardingScreen(
+            strings = strings,
+            onFinish = {
+                DesktopLibraryStore.setOnboardingCompleted(true)
+                onboardingDone = true
+            }
+        )
+        return
+    }
+
+    // Embedded MPV Player
     var mpvFailure by remember(playbackUrl) { mutableStateOf<String?>(null) }
     var playerSession by remember(playbackUrl) { mutableStateOf(0) }
     val savePlaybackProgress: (Long, Long) -> Unit = { position, duration ->
-        currentEntry?.let { entry -> DesktopLibraryStore.saveProgress(entry.copy(resumePositionMs = position, durationMs = duration)) }
+        currentEntry?.let { entry ->
+            DesktopLibraryStore.saveProgress(entry.copy(resumePositionMs = position, durationMs = duration))
+        }
         continued = DesktopLibraryStore.continueWatching()
     }
     val openNextEpisode: () -> Unit = {
         val entry = currentEntry
         val now = entry?.episode
         val next = now?.let { current -> episodes.firstOrNull { it.number > current.number } }
-        if (entry != null && next != null) play(entry.copy(episode = next, resumePositionMs = 0L, durationMs = 0L))
+        if (entry != null && next != null) {
+            play(entry.copy(episode = next, resumePositionMs = 0L, durationMs = 0L))
+        }
     }
 
     if (page == DesktopPage.PLAYER && playbackUrl != null) {
         val playerTitle = currentEntry?.let(::displayTitle).orEmpty()
-        val hasNext =
-            currentEntry?.episode?.let { now -> episodes.any { it.number > now.number } } == true
-        val playbackHeaders =
-            currentEntry?.let { playbackHeadersFor(Provider.from(it.provider)) }.orEmpty()
+        val hasNext = currentEntry?.episode?.let { now -> episodes.any { it.number > now.number } } == true
+        val playbackHeaders = currentEntry?.let { playbackHeadersFor(Provider.from(it.provider)) }.orEmpty()
+        val isScProvider = currentEntry?.provider == Provider.STREAMING_COMMUNITY.label
+
         if (mpvFailure != null) {
             Column(
-                modifier = Modifier.fillMaxSize().background(Color(0xFF101218)).padding(32.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.fillMaxSize().background(DesktopColors.Background).padding(32.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Text(
-                    "MPV non è riuscito ad avviarsi",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = Color(0xFFFF7900)
-                )
-                
-                // Usiamo SwingPanel per renderizzare l'HTML interattivo (link cliccabili)
+                Text(strings.mpvFailed, style = MaterialTheme.typography.headlineMedium, color = DesktopColors.Accent)
                 SwingPanel(
                     factory = {
                         JEditorPane("text/html", mpvFailure!!).apply {
                             isEditable = false
                             isOpaque = false
-                            background = java.awt.Color(0,0,0,0)
+                            background = java.awt.Color(0, 0, 0, 0)
                             addHyperlinkListener { e ->
                                 if (e.eventType == HyperlinkEvent.EventType.ACTIVATED) {
                                     runCatching { Desktop.getDesktop().browse(e.url.toURI()) }
@@ -236,10 +351,16 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                     },
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 )
-
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = { mpvFailure = null; playerSession++ }) { Text("Riprova MPV") }
-                    Button(onClick = { page = previousPage }) { Text("Indietro") }
+                    Button(
+                        onClick = { mpvFailure = null; playerSession++ },
+                        shape = RoundedCornerShape(12.dp)
+                    ) { Text(strings.retryMpv) }
+                    OutlinedButton(
+                        onClick = { page = previousPage },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, DesktopColors.Border)
+                    ) { Text(strings.back, color = DesktopColors.TextPrimary) }
                 }
             }
         } else {
@@ -258,571 +379,1303 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                     onToggleFullscreen = {
                         windowState.placement = if (windowState.placement == WindowPlacement.Fullscreen)
                             WindowPlacement.Maximized else WindowPlacement.Fullscreen
-                    }
+                    },
+                    onCopyLink = {
+                        playbackUrl?.let {
+                            copyToClipboard(it)
+                            showToast(strings.linkCopied)
+                        }
+                    },
+                    providerLanguage = if (isScProvider) currentEntry?.item?.providerLanguage else null,
+                    onSwitchProviderLanguage = if (isScProvider) { newLang, pos ->
+                        currentEntry?.let { entry ->
+                            val switched = entry.copy(
+                                item = entry.item.copy(providerLanguage = newLang),
+                                resumePositionMs = pos
+                            )
+                            play(switched)
+                        }
+                    } else null,
+                    strings = strings
                 )
             }
         }
         return
     }
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = Color(0xFF101218) // Il tuo colore di sfondo
-    ) {
-    Row(modifier = Modifier.fillMaxSize().background(Color(0xFF101218))) {
-        Navigation(page) { 
-            navigateTo(it)
-        }
-        Column(
-            modifier = Modifier.fillMaxSize().padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            when (page) {
-                DesktopPage.HOME -> HomePage(
-                    homeMovies,
-                    homeSeries,
-                    continued,
-                    recommended,
-                    { openDetails(Provider.STREAMING_COMMUNITY, it) },
-                    { play(it) },
-                    { navigateTo(DesktopPage.SEARCH) })
 
-                DesktopPage.SEARCH -> SearchPage(
-                    selectedProvider,
-                    query,
-                    results,
-                    status,
-                    continued,
-                    onProvider = { selectedProvider = it },
-                    onQuery = { query = it },
-                    onSearch = {
-                        scope.launch {
-                            status = "Ricerca in corso…"; results =
-                            runCatching { search(selectedProvider, query) }.onFailure {
-                                status = "Ricerca non riuscita: ${it.message}"
-                            }.getOrDefault(emptyList()); status = "${results.size} risultati"
-                            
-                            // Log Search to Sentry
-                            com.aistudio.streamforge.SentryManager.logSearch(query, selectedProvider.label)
-                        }
-                    },
-                    onOpen = { openDetails(selectedProvider, it) },
-                    onFavorite = { item ->
-                        DesktopLibraryStore.toggleFavorite(
-                            LibraryEntry(
-                                selectedProvider.label,
-                                item
-                            )
-                        ); favorites = DesktopLibraryStore.favorites()
-                    },
-                    isFavorite = { item -> favorites.any { it.provider == selectedProvider.label && it.item.id == item.id } })
+    // Main Application Shell (60/30/10 Obsidian + Elevated Slate Rail + Forge Orange)
+    Surface(modifier = Modifier.fillMaxSize(), color = DesktopColors.Background) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                NavigationRailPanel(active = page, strings = strings) { navigateTo(it) }
 
-                DesktopPage.DETAILS -> selectedItem?.let { item ->
-                    DetailsPage(
-                        item,
-                        selectedItemProvider,
-                        seasons,
-                        episodes,
-                        selectedSeason,
-                        favorites.any { it.provider == selectedItemProvider.label && it.item.id == item.id },
-                        onBack = { page = previousPage },
-                        onFavorite = {
-                            DesktopLibraryStore.toggleFavorite(
-                                LibraryEntry(
-                                    selectedItemProvider.label,
-                                    item
-                                )
-                            ); favorites = DesktopLibraryStore.favorites()
-                        },
-                        onSeason = { season ->
-                            scope.launch {
-                                selectedSeason = season; episodes =
-                                loadEpisodes(selectedItemProvider, item, season); status =
-                                "${episodes.size} episodi"
-                            }
-                        },
-                        onPlayMovie = { play(LibraryEntry(selectedItemProvider.label, item)) },
-                        onPlayEpisode = { episode ->
-                            play(
-                                LibraryEntry(
-                                    selectedItemProvider.label,
-                                    item,
-                                    selectedSeason?.number,
-                                    episode
-                                )
+                AnimatedContent(
+                    targetState = page,
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                ) { currentPage ->
+                    Box(modifier = Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 24.dp)) {
+                        when (currentPage) {
+                            DesktopPage.HOME -> HomePage(
+                                strings = strings,
+                                movies = homeMovies,
+                                series = homeSeries,
+                                actionMovies = homeAction,
+                                comedyMovies = homeComedy,
+                                continued = continued,
+                                recommended = recommended,
+                                isLoading = isHomeLoading,
+                                error = homeError,
+                                onRetry = { loadHomeData() },
+                                onOpen = { openDetails(Provider.STREAMING_COMMUNITY, it) },
+                                onPlayEntry = { play(it) },
+                                onSearch = { navigateTo(DesktopPage.SEARCH) }
                             )
-                        },
-                        onCopy = { entry ->
-                            scope.launch {
-                                status = "Recupero link..."
-                                val url = resolve(entry)
-                                copyToClipboard(url)
-                                status = "Link copiato!"
-                            }
-                        },
-                        onCopySeason = { season ->
-                            scope.launch {
-                                status = "Recupero link stagione..."
-                                val builder = StringBuilder()
-                                episodes.forEach { ep ->
-                                    val entry = LibraryEntry(selectedItemProvider.label, item, season.number, ep)
-                                    val url = runCatching { resolve(entry) }.getOrNull()
-                                    builder.append("[Stagione ${season.number} Episodio ${ep.number}] [${ep.name}]\n")
-                                    builder.append("${url ?: "Link non disponibile"}\n\n")
+
+                            DesktopPage.SEARCH -> SearchPage(
+                                strings = strings,
+                                provider = selectedProvider,
+                                query = query,
+                                results = results,
+                                recentSearches = recentSearches,
+                                suggestions = (homeMovies + homeSeries).take(12),
+                                hasSearched = hasSearched,
+                                isSearching = isSearching,
+                                error = searchError,
+                                continued = continued,
+                                onProvider = { selectedProvider = it },
+                                onQuery = { query = it },
+                                onSearch = { q -> performSearch(q, selectedProvider) },
+                                onClearRecent = {
+                                    DesktopLibraryStore.clearRecentSearches()
+                                    recentSearches = emptyList()
+                                },
+                                onOpen = { openDetails(selectedProvider, it) },
+                                onFavorite = { item ->
+                                    DesktopLibraryStore.toggleFavorite(LibraryEntry(selectedProvider.label, item))
+                                    favorites = DesktopLibraryStore.favorites()
+                                },
+                                isFavorite = { item ->
+                                    favorites.any { it.provider == selectedProvider.label && it.item.id == item.id }
                                 }
-                                copyToClipboard(builder.toString().trim())
-                                status = "Link stagione copiati!"
+                            )
+
+                            DesktopPage.DETAILS -> selectedItem?.let { item ->
+                                val lastWatched = continued.firstOrNull {
+                                    it.provider == selectedItemProvider.label && it.item.id == item.id
+                                }
+                                DetailsPage(
+                                    strings = strings,
+                                    item = item,
+                                    provider = selectedItemProvider,
+                                    seasons = seasons,
+                                    episodes = episodes,
+                                    selectedSeason = selectedSeason,
+                                    lastWatched = lastWatched,
+                                    isLoading = isLoadingDetails,
+                                    error = detailsError,
+                                    favorite = favorites.any { it.provider == selectedItemProvider.label && it.item.id == item.id },
+                                    onBack = { page = previousPage },
+                                    onFavorite = {
+                                        DesktopLibraryStore.toggleFavorite(LibraryEntry(selectedItemProvider.label, item))
+                                        favorites = DesktopLibraryStore.favorites()
+                                    },
+                                    onSwitchLanguage = { switchDetailsLanguage(it) },
+                                    onSeason = { season ->
+                                        scope.launch {
+                                            selectedSeason = season
+                                            episodes = runCatching {
+                                                loadEpisodes(selectedItemProvider, item, season)
+                                            }.getOrDefault(emptyList())
+                                            status = "${episodes.size} ${strings.episodes.lowercase()}"
+                                        }
+                                    },
+                                    onPlayMovie = {
+                                        val resume = if (lastWatched != null && lastWatched.episode == null) lastWatched.resumePositionMs else 0L
+                                        play(LibraryEntry(selectedItemProvider.label, item, resumePositionMs = resume))
+                                    },
+                                    onResumeLast = {
+                                        lastWatched?.let { play(it) }
+                                    },
+                                    onPlayEpisode = { episode ->
+                                        val resume = if (lastWatched?.episode?.id == episode.id) lastWatched.resumePositionMs else 0L
+                                        play(LibraryEntry(selectedItemProvider.label, item, selectedSeason?.number, episode, resumePositionMs = resume))
+                                    },
+                                    onCopy = { entry ->
+                                        scope.launch {
+                                            status = strings.resolvingStream
+                                            runCatching { resolve(entry) }.onSuccess {
+                                                copyToClipboard(it)
+                                                showToast(strings.linkCopied)
+                                            }.onFailure {
+                                                showToast("${strings.playbackUnavailable}: ${it.message}")
+                                            }
+                                        }
+                                    },
+                                    onCopySeason = { season ->
+                                        scope.launch {
+                                            status = strings.resolvingStream
+                                            val builder = StringBuilder()
+                                            episodes.forEach { ep ->
+                                                val entry = LibraryEntry(selectedItemProvider.label, item, season.number, ep)
+                                                val url = runCatching { resolve(entry) }.getOrNull()
+                                                builder.append("[S${season.number}E${ep.number}] [${ep.name}]\n")
+                                                builder.append("${url ?: "N/A"}\n\n")
+                                            }
+                                            copyToClipboard(builder.toString().trim())
+                                            showToast(strings.seasonLinksCopied)
+                                        }
+                                    }
+                                )
                             }
+
+                            DesktopPage.CONTINUE -> LibraryPage(
+                                strings = strings,
+                                title = strings.continueWatching,
+                                emptyIcon = Icons.Default.PlayArrow,
+                                emptyTitle = strings.noContinueTitle,
+                                emptyDesc = strings.noContinueDesc,
+                                entries = continued,
+                                isContinue = true,
+                                onExplore = { navigateTo(DesktopPage.SEARCH) },
+                                onOpen = { entry -> openDetails(Provider.from(entry.provider), entry.item, entry.seasonNumber) },
+                                onResume = { entry -> play(entry) },
+                                onRemove = { entry ->
+                                    DesktopLibraryStore.removeContinue(entry)
+                                    continued = DesktopLibraryStore.continueWatching()
+                                }
+                            )
+
+                            DesktopPage.FAVORITES -> LibraryPage(
+                                strings = strings,
+                                title = strings.favorites,
+                                emptyIcon = Icons.Default.FavoriteBorder,
+                                emptyTitle = strings.noFavoritesTitle,
+                                emptyDesc = strings.noFavoritesDesc,
+                                entries = favorites,
+                                isContinue = false,
+                                onExplore = { navigateTo(DesktopPage.SEARCH) },
+                                onOpen = { entry -> openDetails(Provider.from(entry.provider), entry.item) },
+                                onResume = null,
+                                onRemove = { entry ->
+                                    DesktopLibraryStore.toggleFavorite(entry)
+                                    favorites = DesktopLibraryStore.favorites()
+                                }
+                            )
+
+                            DesktopPage.SETTINGS -> SettingsPage(
+                                strings = strings,
+                                appLanguage = appLanguage,
+                                providerLanguage = providerLanguage,
+                                subtitleLanguage = subtitleLanguage,
+                                customTmdbKey = customTmdbKey,
+                                status = status,
+                                onAppLanguage = { lang ->
+                                    appLanguage = lang
+                                    DesktopLibraryStore.setAppLanguage(lang)
+                                    applyScraperSettings()
+                                    loadHomeData()
+                                },
+                                onProviderLanguage = { lang ->
+                                    providerLanguage = lang
+                                    DesktopLibraryStore.setProviderLanguage(lang)
+                                    applyScraperSettings()
+                                },
+                                onSubtitleLanguage = { lang ->
+                                    subtitleLanguage = lang
+                                    DesktopLibraryStore.setSubtitleLanguage(lang)
+                                },
+                                onSaveTmdbKey = { key ->
+                                    customTmdbKey = key.trim()
+                                    DesktopLibraryStore.setCustomTmdbKey(customTmdbKey)
+                                    applyScraperSettings()
+                                    showToast(strings.keySaved)
+                                    loadHomeData()
+                                },
+                                onRestartOnboarding = {
+                                    DesktopLibraryStore.setOnboardingCompleted(false)
+                                    onboardingDone = false
+                                },
+                                onResetHistory = {
+                                    DesktopLibraryStore.clearHistory()
+                                    continued = emptyList()
+                                    recommended = emptyList()
+                                    showToast(strings.historyCleared)
+                                },
+                                onRefreshDomains = {
+                                    scope.launch {
+                                        val ok = runCatching { DomainManager.refreshDomains() }.getOrDefault(false)
+                                        showToast(if (ok) strings.updateSuccess else strings.updateError)
+                                    }
+                                }
+                            )
+
+                            else -> Unit
                         }
-                    )
-                }
-
-                DesktopPage.CONTINUE -> LibraryPage(
-                    "Continua a guardare",
-                    continued,
-                    { entry -> openDetails(Provider.from(entry.provider), entry.item) },
-                    { entry -> play(entry) },
-                    { entry ->
-                        DesktopLibraryStore.removeContinue(entry); continued =
-                        DesktopLibraryStore.continueWatching()
-                    })
-
-                DesktopPage.FAVORITES -> LibraryPage(
-                    "Preferiti",
-                    favorites,
-                    { entry -> openDetails(Provider.from(entry.provider), entry.item) },
-                    null,
-                    { entry ->
-                        DesktopLibraryStore.toggleFavorite(entry); favorites =
-                        DesktopLibraryStore.favorites()
-                    })
-
-                DesktopPage.SETTINGS -> SettingsPage(status, onResetHistory = {
-                    DesktopLibraryStore.clearHistory()
-                    recommended = emptyList()
-                }) {
-                    scope.launch {
-                        status =
-                            if (DomainManager.refreshDomains()) "Domini provider ripristinati." else "Aggiornamento non riuscito."
                     }
                 }
+            }
 
-                else -> Unit
+            // Transient toast banner (Peak-End feedback!)
+            toastMessage?.let { msg ->
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = DesktopColors.SurfaceHighlight,
+                    border = BorderStroke(1.dp, DesktopColors.AccentBorder),
+                    shadowElevation = 12.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(Modifier.size(8.dp).background(DesktopColors.Accent, CircleShape))
+                        Text(msg, color = DesktopColors.TextPrimary, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
             }
         }
     }
-    }
 }
 
+/* ==========================================================================================
+   ONBOARDING (3-STEP GUIDED WELCOME)
+   ========================================================================================== */
 @Composable
-private fun Navigation(active: DesktopPage, onSelect: (DesktopPage) -> Unit) = Column(
-    modifier = Modifier.width(190.dp).fillMaxHeight().background(Color(0xFF181C25)).padding(14.dp),
-    verticalArrangement = Arrangement.spacedBy(10.dp)
-) {
-    Logo(); Text(
-    "STREAMFORGE",
-    color = Color(0xFFFF7900),
-    style = MaterialTheme.typography.titleLarge
-)
-    NavButton("Home", Icons.Default.Home, active == DesktopPage.HOME) { onSelect(DesktopPage.HOME) }
-    NavButton(
-        "Ricerca",
-        Icons.Default.Search,
-        active == DesktopPage.SEARCH
-    ) { onSelect(DesktopPage.SEARCH) }
-    NavButton("Continua", Icons.Default.PlayArrow, active == DesktopPage.CONTINUE) {
-        onSelect(
-            DesktopPage.CONTINUE
-        )
-    }
-    NavButton("Preferiti", Icons.Default.Favorite, active == DesktopPage.FAVORITES) {
-        onSelect(
-            DesktopPage.FAVORITES
-        )
-    }
-    NavButton("Impostazioni", Icons.Default.Settings, active == DesktopPage.SETTINGS) {
-        onSelect(
-            DesktopPage.SETTINGS
-        )
-    }
-}
-
-@Composable
-private fun NavButton(
-    text: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    active: Boolean,
-    click: () -> Unit
-) = Button(
-    onClick = click,
-    modifier = Modifier.fillMaxWidth(),
-    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-        containerColor = if (active) Color(0xFF2A303B) else Color.Transparent,
-        contentColor = if (active) Color(0xFFFF7900) else Color(0xF3, 0xF5, 0xF8)
+private fun DesktopOnboardingScreen(strings: DesktopStrings, onFinish: () -> Unit) {
+    var step by remember { mutableStateOf(0) }
+    val steps = listOf(
+        Triple(Icons.Default.Movie, strings.onboarding1Title, strings.onboarding1Desc),
+        Triple(Icons.Default.Explore, strings.onboarding2Title, strings.onboarding2Desc),
+        Triple(Icons.Default.PlayCircle, strings.onboarding3Title, strings.onboarding3Desc)
     )
+    val (icon, title, desc) = steps[step]
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(DesktopColors.Accent.copy(alpha = 0.14f), DesktopColors.Background),
+                    radius = 900f
+                )
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier.width(540.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = DesktopColors.Surface,
+            border = BorderStroke(1.dp, DesktopColors.Border),
+            shadowElevation = 24.dp
+        ) {
+            Column(
+                modifier = Modifier.padding(40.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(24.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(88.dp)
+                        .background(DesktopColors.AccentTint, CircleShape)
+                        .border(1.dp, DesktopColors.AccentBorder, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(icon, null, tint = DesktopColors.Accent, modifier = Modifier.size(44.dp))
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(title, style = MaterialTheme.typography.headlineMedium, color = DesktopColors.TextPrimary, textAlign = TextAlign.Center)
+                    Text(desc, style = MaterialTheme.typography.bodyLarge, color = DesktopColors.TextSecondary, textAlign = TextAlign.Center)
+                }
+
+                // Step indicator dots
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    steps.indices.forEach { idx ->
+                        val active = idx == step
+                        Box(
+                            modifier = Modifier
+                                .height(8.dp)
+                                .width(if (active) 28.dp else 8.dp)
+                                .background(
+                                    if (active) DesktopColors.Accent else DesktopColors.SurfaceHighlight,
+                                    CircleShape
+                                )
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = onFinish) {
+                        Text(strings.onboardingSkip, color = DesktopColors.TextSecondary)
+                    }
+                    Button(
+                        onClick = { if (step < steps.lastIndex) step++ else onFinish() },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = DesktopColors.Accent, contentColor = DesktopColors.Background),
+                        contentPadding = PaddingValues(horizontal = 28.dp, vertical = 14.dp)
+                    ) {
+                        Text(
+                            if (step < steps.lastIndex) strings.onboardingNext else strings.onboardingStart,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* ==========================================================================================
+   NAVIGATION RAIL
+   ========================================================================================== */
+@Composable
+private fun NavigationRailPanel(
+    active: DesktopPage,
+    strings: DesktopStrings,
+    onSelect: (DesktopPage) -> Unit
+) = Column(
+    modifier = Modifier
+        .width(224.dp)
+        .fillMaxHeight()
+        .background(DesktopColors.Surface)
+        .border(BorderStroke(1.dp, DesktopColors.Border))
+        .padding(horizontal = 16.dp, vertical = 24.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp)
 ) {
-    Icon(
-        icon,
-        null
-    ); Text("  $text")
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.padding(bottom = 24.dp, start = 4.dp)
+    ) {
+        Logo(44)
+        Column {
+            Text(
+                "STREAMFORGE",
+                color = DesktopColors.TextPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                letterSpacing = 1.sp
+            )
+            Text(
+                "DESKTOP",
+                color = DesktopColors.Accent,
+                fontWeight = FontWeight.Medium,
+                fontSize = 10.sp,
+                letterSpacing = 1.5.sp
+            )
+        }
+    }
+
+    NavItem(strings.home, Icons.Default.Home, active == DesktopPage.HOME) { onSelect(DesktopPage.HOME) }
+    NavItem(strings.search, Icons.Default.Search, active == DesktopPage.SEARCH) { onSelect(DesktopPage.SEARCH) }
+    NavItem(strings.continueWatching, Icons.Default.PlayArrow, active == DesktopPage.CONTINUE) { onSelect(DesktopPage.CONTINUE) }
+    NavItem(strings.favorites, Icons.Default.Favorite, active == DesktopPage.FAVORITES) { onSelect(DesktopPage.FAVORITES) }
+
+    Spacer(Modifier.weight(1f))
+    HorizontalDivider(color = DesktopColors.Border, modifier = Modifier.padding(vertical = 8.dp))
+    NavItem(strings.settings, Icons.Default.Settings, active == DesktopPage.SETTINGS) { onSelect(DesktopPage.SETTINGS) }
 }
 
 @Composable
-private fun Logo() {
-    val bitmap =
-        useResource("streamforge-logo.png") { ImageIO.read(it).toComposeImageBitmap() }; Image(
-        bitmap,
-        "Logo StreamForge",
-        Modifier.size(88.dp),
-        contentScale = ContentScale.Crop
-    )
+private fun NavItem(text: String, icon: ImageVector, active: Boolean, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val bg = when {
+        active -> DesktopColors.AccentTint
+        hovered -> DesktopColors.SurfaceVariant
+        else -> Color.Transparent
+    }
+    val fg = if (active) DesktopColors.Accent else if (hovered) DesktopColors.TextPrimary else DesktopColors.TextSecondary
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .then(if (active) Modifier.border(1.dp, DesktopColors.AccentBorder, RoundedCornerShape(12.dp)) else Modifier)
+            .hoverable(interaction)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(icon, null, tint = fg, modifier = Modifier.size(20.dp))
+        Text(text, color = fg, style = MaterialTheme.typography.labelMedium, fontSize = 14.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+    }
 }
 
+@Composable
+private fun Logo(sizeDp: Int = 64) {
+    val bitmap = remember {
+        runCatching { useResource("streamforge-logo.png") { ImageIO.read(it).toComposeImageBitmap() } }.getOrNull()
+    }
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = "StreamForge",
+            modifier = Modifier.size(sizeDp.dp).clip(RoundedCornerShape(12.dp)),
+            contentScale = ContentScale.Crop
+        )
+    } else {
+        Box(
+            modifier = Modifier.size(sizeDp.dp).background(DesktopColors.Accent, RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Default.PlayArrow, null, tint = DesktopColors.Background)
+        }
+    }
+}
+
+/* ==========================================================================================
+   HOME PAGE (HERO BANNER + ALL ANDROID CAROUSELS)
+   ========================================================================================== */
 @Composable
 private fun HomePage(
+    strings: DesktopStrings,
     movies: List<MediaItem>,
     series: List<MediaItem>,
+    actionMovies: List<MediaItem>,
+    comedyMovies: List<MediaItem>,
     continued: List<LibraryEntry>,
     recommended: List<MediaItem>,
-    open: (MediaItem) -> Unit,
-    play: (LibraryEntry) -> Unit,
-    search: () -> Unit
-) = LazyColumn(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-    item {
-        Text(
-            "Home",
-            style = MaterialTheme.typography.headlineLarge
-        ); Text("Scopri film e serie, riprendi ciò che stavi guardando."); Button(onClick = search) {
-        Text(
-            "Cerca contenuti"
-        )
+    isLoading: Boolean,
+    error: String?,
+    onRetry: () -> Unit,
+    onOpen: (MediaItem) -> Unit,
+    onPlayEntry: (LibraryEntry) -> Unit,
+    onSearch: () -> Unit
+) {
+    val hero = remember(movies, series) { movies.firstOrNull() ?: series.firstOrNull() }
+
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(32.dp),
+        contentPadding = PaddingValues(bottom = 48.dp)
+    ) {
+        if (hero != null) {
+            item {
+                HeroBanner(
+                    strings = strings,
+                    item = hero,
+                    onWatch = { onOpen(hero) },
+                    onSearch = onSearch
+                )
+            }
+        } else if (isLoading) {
+            item {
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(300.dp).background(DesktopColors.Surface, RoundedCornerShape(24.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = DesktopColors.Accent)
+                }
+            }
+        } else if (error != null) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = DesktopColors.Surface,
+                    border = BorderStroke(1.dp, DesktopColors.Border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Default.WifiOff, null, tint = DesktopColors.Accent, modifier = Modifier.size(40.dp))
+                        Text(error, color = DesktopColors.TextBody, textAlign = TextAlign.Center)
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Button(onClick = onRetry, shape = RoundedCornerShape(12.dp)) { Text(strings.retry) }
+                            OutlinedButton(onClick = onSearch, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, DesktopColors.Border)) {
+                                Text(strings.searchCta, color = DesktopColors.TextPrimary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (continued.isNotEmpty()) item {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                SectionHeader(strings.continueWatching)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    items(continued, key = { "${it.provider}-${it.item.id}" }) { entry ->
+                        ContinueWatchingCardDesktop(strings, entry, { onOpen(entry.item) }, { onPlayEntry(entry) })
+                    }
+                }
+            }
+        }
+
+        if (recommended.isNotEmpty()) item {
+            MediaRow(strings.recommendedForYou, recommended, continued, onOpen)
+        }
+        if (series.isNotEmpty()) item {
+            MediaRow(strings.trendingSeries, series, continued, onOpen)
+        }
+        if (movies.isNotEmpty()) item {
+            MediaRow(strings.trendingMovies, movies, continued, onOpen)
+        }
+        if (actionMovies.isNotEmpty()) item {
+            MediaRow(strings.actionMovies, actionMovies, continued, onOpen)
+        }
+        if (comedyMovies.isNotEmpty()) item {
+            MediaRow(strings.comedyMovies, comedyMovies, continued, onOpen)
+        }
     }
-    }
-    if (continued.isNotEmpty()) item {
-        MediaRow(
-            "Continua a guardare",
-            continued.map { it.item },
-            open,
-            continued = continued,
-            onPlayEntry = play
-        )
-    }
-    if (recommended.isNotEmpty()) item {
-        MediaRow("Consigliati per te", recommended, open)
-    }
-    item { MediaRow("Film popolari", movies, open) }; item {
-    MediaRow(
-        "Serie popolari",
-        series,
-        open
-    )
 }
+
+@Composable
+private fun HeroBanner(
+    strings: DesktopStrings,
+    item: MediaItem,
+    onWatch: () -> Unit,
+    onSearch: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(340.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(DesktopColors.Surface)
+            .border(1.dp, DesktopColors.Border, RoundedCornerShape(24.dp))
+    ) {
+        RemotePoster(item.backdropUrl ?: item.posterUrl, Modifier.fillMaxSize())
+        Box(
+            modifier = Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(
+                    colors = listOf(
+                        DesktopColors.Background.copy(alpha = 0.96f),
+                        DesktopColors.Background.copy(alpha = 0.72f),
+                        DesktopColors.Background.copy(alpha = 0.25f)
+                    )
+                )
+            )
+        )
+        Column(
+            modifier = Modifier.align(Alignment.BottomStart).padding(32.dp).widthIn(max = 580.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                AccentBadge(strings.heroSubtitle.uppercase())
+                item.voteAverage?.let { r ->
+                    MetaBadge("★ ${String.format("%.1f", r)}", DesktopColors.AccentGold)
+                }
+                item.year?.takeIf { it.isNotBlank() }?.let { y ->
+                    MetaBadge(y, DesktopColors.TextSecondary)
+                }
+            }
+            Text(item.name, style = MaterialTheme.typography.displaySmall, color = DesktopColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            item.overview?.takeIf { it.isNotBlank() }?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = DesktopColors.TextBody, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(
+                    onClick = onWatch,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = DesktopColors.Accent, contentColor = DesktopColors.Background),
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp)
+                ) {
+                    Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.watchNow, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = onSearch,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, DesktopColors.Border),
+                    colors = ButtonDefaults.outlinedButtonColors(containerColor = DesktopColors.SurfaceVariant.copy(alpha = 0.7f)),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
+                ) {
+                    Icon(Icons.Default.Search, null, tint = DesktopColors.TextPrimary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.searchCta, color = DesktopColors.TextPrimary)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String) = Text(
+    text = title,
+    style = MaterialTheme.typography.titleLarge,
+    color = DesktopColors.TextPrimary
+)
+
+@Composable
+private fun AccentBadge(text: String) = Box(
+    modifier = Modifier
+        .background(DesktopColors.AccentTint, RoundedCornerShape(8.dp))
+        .border(1.dp, DesktopColors.AccentBorder, RoundedCornerShape(8.dp))
+        .padding(horizontal = 10.dp, vertical = 4.dp)
+) {
+    Text(text, color = DesktopColors.Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+}
+
+@Composable
+private fun MetaBadge(text: String, color: Color) = Box(
+    modifier = Modifier
+        .background(DesktopColors.SurfaceVariant.copy(alpha = 0.85f), RoundedCornerShape(8.dp))
+        .padding(horizontal = 8.dp, vertical = 4.dp)
+) {
+    Text(text, color = color, style = MaterialTheme.typography.labelSmall)
 }
 
 @Composable
 private fun MediaRow(
     title: String,
     media: List<MediaItem>,
-    open: (MediaItem) -> Unit,
-    continued: List<LibraryEntry> = emptyList(),
-    onPlayEntry: ((LibraryEntry) -> Unit)? = null
-) =
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            title,
-            style = MaterialTheme.typography.titleLarge
-        ); LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        items(
-            media,
-            key = { it.id }) { item ->
+    continued: List<LibraryEntry>,
+    onOpen: (MediaItem) -> Unit
+) = Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    SectionHeader(title)
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        items(media, key = { it.id }) { item ->
             val entry = continued.find { it.item.id == item.id }
-            if (entry != null && onPlayEntry != null) {
-                ContinueWatchingCardDesktop(entry, { open(item) }, { onPlayEntry(entry) })
-            } else {
-                MediaCard(item, { open(item) }, entry)
-            }
+            MediaCard(item = item, open = { onOpen(item) }, entry = entry)
         }
     }
-    }
+}
 
 @Composable
 private fun ContinueWatchingCardDesktop(
+    strings: DesktopStrings,
     entry: LibraryEntry,
     onOpen: () -> Unit,
     onPlay: () -> Unit
-) = Card(
-    modifier = Modifier.width(200.dp).height(300.dp).clickable(onClick = onOpen),
-    colors = androidx.compose.material3.CardDefaults.cardColors(
-        containerColor = Color(0x18, 0x1C, 0x25)
-    )
 ) {
-    Column {
-        Box(modifier = Modifier.fillMaxWidth().height(150.dp)) {
-            RemotePoster(entry.item.posterUrl, Modifier.fillMaxSize())
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .align(Alignment.Center)
-                    .clickable { onPlay() }
-                    .background(Color(0xFFFF7900), androidx.compose.foundation.shape.CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.PlayArrow, null, tint = Color.Black)
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+
+    Surface(
+        modifier = Modifier
+            .width(248.dp)
+            .scale(if (hovered) 1.02f else 1f)
+            .hoverable(interaction)
+            .clickable(onClick = onOpen),
+        shape = RoundedCornerShape(16.dp),
+        color = DesktopColors.SurfaceVariant,
+        border = BorderStroke(1.dp, if (hovered) DesktopColors.AccentBorder else DesktopColors.Border)
+    ) {
+        Column {
+            Box(modifier = Modifier.fillMaxWidth().height(144.dp)) {
+                RemotePoster(entry.item.backdropUrl ?: entry.item.posterUrl, Modifier.fillMaxSize())
+                Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)))
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .align(Alignment.Center)
+                        .clip(CircleShape)
+                        .background(DesktopColors.Accent)
+                        .clickable { onPlay() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.PlayArrow, null, tint = DesktopColors.Background, modifier = Modifier.size(28.dp))
+                }
+                if (entry.durationMs > 0) {
+                    val progress = (entry.resumePositionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0f, 1f)
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxWidth().height(4.dp).align(Alignment.BottomCenter),
+                        color = DesktopColors.Accent,
+                        trackColor = Color.White.copy(alpha = 0.2f)
+                    )
+                }
             }
-            
-            // Progress Bar (Feature 2)
-            if (entry.durationMs > 0) {
-                val progress = entry.resumePositionMs.toFloat() / entry.durationMs.toFloat()
-                androidx.compose.material3.LinearProgressIndicator(
-                    progress = { progress.coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(4.dp).align(Alignment.BottomCenter),
-                    color = Color(0xFFFF7900),
-                    trackColor = Color.Gray.copy(alpha = 0.5f)
-                )
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(entry.item.name, style = MaterialTheme.typography.titleMedium, color = DesktopColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (entry.episode != null) {
+                    Text(
+                        "S${entry.seasonNumber ?: 1}:E${entry.episode.number} · ${entry.episode.name}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DesktopColors.Accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                val subText = if (entry.durationMs > entry.resumePositionMs && entry.durationMs > 0) {
+                    "${strings.remainingPrefix} ${formatDuration(entry.durationMs - entry.resumePositionMs)}"
+                } else strings.resumeLabel
+                Text(subText, style = MaterialTheme.typography.labelSmall, color = DesktopColors.TextSecondary)
             }
         }
-        Column(Modifier.padding(8.dp)) {
-            Text(
-                entry.item.name,
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-            )
-            if (entry.episode != null) {
+    }
+}
+
+@Composable
+private fun MediaCard(
+    item: MediaItem,
+    open: () -> Unit,
+    entry: LibraryEntry? = null,
+    isFavorite: Boolean = false,
+    onToggleFavorite: (() -> Unit)? = null,
+    showLangBadge: Boolean = false
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+
+    Surface(
+        modifier = Modifier
+            .width(172.dp)
+            .height(292.dp)
+            .scale(if (hovered) 1.03f else 1f)
+            .hoverable(interaction)
+            .clickable(onClick = open),
+        shape = RoundedCornerShape(16.dp),
+        color = DesktopColors.SurfaceVariant,
+        border = BorderStroke(1.dp, if (hovered) DesktopColors.AccentBorder else DesktopColors.Border)
+    ) {
+        Column {
+            Box(modifier = Modifier.fillMaxWidth().height(224.dp)) {
+                RemotePoster(item.posterUrl, Modifier.fillMaxSize())
+
+                // Subtle rating badge
+                item.voteAverage?.let { r ->
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                            .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    ) {
+                        Text("★ ${String.format("%.1f", r)}", color = DesktopColors.AccentGold, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+
+                // Language badge
+                if (showLangBadge) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(8.dp)
+                            .background(DesktopColors.Accent, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(item.providerLanguage.uppercase(), color = DesktopColors.Background, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                // Optional Favorite Toggle (for search results)
+                if (onToggleFavorite != null) {
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .size(32.dp)
+                            .background(Color.Black.copy(alpha = 0.65f), CircleShape)
+                    ) {
+                        Icon(
+                            if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            null,
+                            tint = if (isFavorite) DesktopColors.Danger else Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
+                // Progress bar
+                if (entry != null && entry.durationMs > 0) {
+                    val progress = (entry.resumePositionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0f, 1f)
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxWidth().height(4.dp).align(Alignment.BottomCenter),
+                        color = DesktopColors.Accent,
+                        trackColor = Color.White.copy(alpha = 0.2f)
+                    )
+                }
+            }
+            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    "S${entry.seasonNumber ?: 1}:E${entry.episode.number} - ${entry.episode.name}",
+                    item.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = DesktopColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    listOfNotNull(item.type.uppercase(), item.year?.takeIf { it.isNotBlank() }).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFFF7900),
+                    color = DesktopColors.TextSecondary,
                     maxLines = 1
                 )
             }
-            Spacer(Modifier.height(4.dp))
-            if (entry.durationMs > 0) {
-                val remaining = entry.durationMs - entry.resumePositionMs
-                Text(
-                    "Mancano ${formatDuration(remaining)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.Gray
-                )
-            } else {
-                Text("Riprendi visione", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
-            }
         }
     }
 }
 
-@Composable
-private fun MediaCard(item: MediaItem, open: () -> Unit, entry: LibraryEntry? = null) = Card(
-    modifier = Modifier.width(160.dp).height(300.dp).clickable(onClick = open),
-    colors = androidx.compose.material3.CardDefaults.cardColors(
-        containerColor = Color(0x18, 0x1C, 0x25)
-    )
-) {
-    Column {
-        Box(modifier = Modifier.fillMaxWidth().height(220.dp)) {
-            RemotePoster(item.posterUrl, Modifier.fillMaxSize())
-            if (entry != null && entry.durationMs > 0) {
-                val progress = entry.resumePositionMs.toFloat() / entry.durationMs.toFloat()
-                androidx.compose.material3.LinearProgressIndicator(
-                    progress = { progress.coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(4.dp).align(Alignment.BottomCenter),
-                    color = Color(0xFFFF7900),
-                    trackColor = Color.Gray.copy(alpha = 0.5f)
-                )
-            }
-        }
-        Column(Modifier.padding(8.dp)) {
-            Text(
-                item.name,
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White,
-                maxLines = 2,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-            )
-            Text(
-                item.year.orEmpty(),
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.Gray
-            )
-        }
-    }
-}
-
+/* ==========================================================================================
+   SEARCH PAGE (SMARTER SEARCH — NEVER BLANK!)
+   ========================================================================================== */
 @Composable
 private fun SearchPage(
+    strings: DesktopStrings,
     provider: Provider,
     query: String,
     results: List<MediaItem>,
-    status: String,
+    recentSearches: List<String>,
+    suggestions: List<MediaItem>,
+    hasSearched: Boolean,
+    isSearching: Boolean,
+    error: String?,
     continued: List<LibraryEntry>,
     onProvider: (Provider) -> Unit,
     onQuery: (String) -> Unit,
-    onSearch: () -> Unit,
+    onSearch: (String) -> Unit,
+    onClearRecent: () -> Unit,
     onOpen: (MediaItem) -> Unit,
     onFavorite: (MediaItem) -> Unit,
     isFavorite: (MediaItem) -> Boolean
-) = Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-    Text("Ricerca", style = MaterialTheme.typography.headlineLarge);
-    var menu by remember { mutableStateOf(false) }
-    Box {
-        Button(onClick = { menu = true }) { Text(provider.label) }; DropdownMenu(
-        menu,
-        { menu = false }) {
+) = Column(verticalArrangement = Arrangement.spacedBy(20.dp), modifier = Modifier.fillMaxSize()) {
+    Text(strings.searchTitle, style = MaterialTheme.typography.headlineMedium, color = DesktopColors.TextPrimary)
+
+    // Tappable Provider Pills (replaces buried dropdown!)
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.horizontalScroll(rememberScrollState())
+    ) {
         Provider.entries.forEach { candidate ->
-            DropdownMenuItem(
-                { Text(candidate.label) },
-                { onProvider(candidate); menu = false })
+            val selected = candidate == provider
+            Surface(
+                modifier = Modifier.clickable { onProvider(candidate) },
+                shape = RoundedCornerShape(12.dp),
+                color = if (selected) DesktopColors.Accent else DesktopColors.SurfaceVariant,
+                border = BorderStroke(1.dp, if (selected) DesktopColors.Accent else DesktopColors.Border)
+            ) {
+                Text(
+                    candidate.label,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    color = if (selected) DesktopColors.Background else DesktopColors.TextPrimary,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
         }
     }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+
+    // Search Bar with Enter key support + Clear button
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(
-            query,
-            onQuery,
-            label = { Text("Titolo") },
-            modifier = Modifier.weight(1f)
-        ); Button(onClick = onSearch, enabled = query.isNotBlank()) { Text("Cerca") }
+            value = query,
+            onValueChange = onQuery,
+            placeholder = { Text(strings.searchHint, color = DesktopColors.TextSecondary) },
+            leadingIcon = { Icon(Icons.Default.Search, null, tint = DesktopColors.TextSecondary) },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { onQuery("") }) {
+                        Icon(Icons.Default.Close, null, tint = DesktopColors.TextSecondary)
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { onSearch(query) }),
+            modifier = Modifier
+                .weight(1f)
+                .onPreviewKeyEvent {
+                    if (it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter)) {
+                        onSearch(query); true
+                    } else false
+                }
+        )
+        Button(
+            onClick = { onSearch(query) },
+            enabled = query.isNotBlank() && !isSearching,
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = DesktopColors.Accent, contentColor = DesktopColors.Background),
+            modifier = Modifier.height(54.dp),
+            contentPadding = PaddingValues(horizontal = 24.dp)
+        ) {
+            if (isSearching) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = DesktopColors.Background, strokeWidth = 2.dp)
+            } else {
+                Text(strings.searchButton, fontWeight = FontWeight.Bold)
+            }
+        }
     }
-    Text(status, color = Color.LightGray)
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 160.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        items(results, key = { it.id }) { item ->
-            val entry = continued.find { it.item.id == item.id }
-            MediaCard(item, { onOpen(item) }, entry)
+
+    // Recent Searches chips (never blank!)
+    if (!hasSearched || results.isEmpty()) {
+        if (recentSearches.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(strings.recentSearches, style = MaterialTheme.typography.titleMedium, color = DesktopColors.TextBody)
+                    TextButton(onClick = onClearRecent) {
+                        Text(strings.clearRecent, color = DesktopColors.TextSecondary)
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                ) {
+                    recentSearches.forEach { term ->
+                        Surface(
+                            modifier = Modifier.clickable { onQuery(term); onSearch(term) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = DesktopColors.SurfaceVariant,
+                            border = BorderStroke(1.dp, DesktopColors.Border)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Default.History, null, tint = DesktopColors.Accent, modifier = Modifier.size(16.dp))
+                                Text(term, color = DesktopColors.TextPrimary, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Error / Empty / Results Grid
+    when {
+        isSearching -> {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = DesktopColors.Accent)
+            }
+        }
+        error != null -> {
+            EmptyStateCard(Icons.Default.ErrorOutline, error, "", strings.retry) { onSearch(query) }
+        }
+        hasSearched && results.isEmpty() -> {
+            EmptyStateCard(Icons.Default.SearchOff, strings.searchNoResults, "${provider.label} · \"$query\"", null, null)
+        }
+        !hasSearched && suggestions.isNotEmpty() -> {
+            Text(strings.popularSuggestions, style = MaterialTheme.typography.titleMedium, color = DesktopColors.TextBody)
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 172.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(suggestions, key = { it.id }) { item ->
+                    MediaCard(item = item, open = { onOpen(item) })
+                }
+            }
+        }
+        else -> {
+            Text(strings.resultsCount(results.size), style = MaterialTheme.typography.bodySmall, color = DesktopColors.TextSecondary)
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 172.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(results, key = { "${provider.label}-${it.id}" }) { item ->
+                    val entry = continued.find { it.item.id == item.id }
+                    MediaCard(
+                        item = item,
+                        open = { onOpen(item) },
+                        entry = entry,
+                        isFavorite = isFavorite(item),
+                        onToggleFavorite = { onFavorite(item) },
+                        showLangBadge = provider == Provider.STREAMING_COMMUNITY
+                    )
+                }
+            }
         }
     }
 }
 
+/* ==========================================================================================
+   DETAILS PAGE (BACKDROP, OVERVIEW, RATING, LANG SWITCH, RESUME, EPISODES)
+   ========================================================================================== */
 @Composable
 private fun DetailsPage(
+    strings: DesktopStrings,
     item: MediaItem,
     provider: Provider,
     seasons: List<Season>,
     episodes: List<Episode>,
     selectedSeason: Season?,
+    lastWatched: LibraryEntry?,
+    isLoading: Boolean,
+    error: String?,
     favorite: Boolean,
     onBack: () -> Unit,
     onFavorite: () -> Unit,
+    onSwitchLanguage: (String) -> Unit,
     onSeason: (Season) -> Unit,
     onPlayMovie: () -> Unit,
+    onResumeLast: () -> Unit,
     onPlayEpisode: (Episode) -> Unit,
     onCopy: (LibraryEntry) -> Unit,
     onCopySeason: (Season) -> Unit
-) = LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxSize()) {
+) = LazyColumn(
+    verticalArrangement = Arrangement.spacedBy(24.dp),
+    contentPadding = PaddingValues(bottom = 48.dp),
+    modifier = Modifier.fillMaxSize()
+) {
     item {
-        Button(onClick = onBack) { Text("← Indietro") }
-        Spacer(Modifier.height(16.dp))
-        Row(modifier = Modifier.fillMaxWidth()) {
-            RemotePoster(
-                item.posterUrl,
-                Modifier.width(260.dp).height(380.dp)
-            )
-            Column(
-                Modifier.padding(start = 24.dp).weight(1f),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    item.name,
-                    style = MaterialTheme.typography.displayMedium,
-                    color = Color.White
-                )
-                Text(
-                    "${provider.label} • ${item.type.uppercase()} • ${item.year.orEmpty()}",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color(0xFFFF7900)
-                )
-                
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(
-                        onClick = onFavorite,
-                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                            containerColor = Color(0x29, 0x31, 0x3E)
-                        )
-                    ) {
-                        Icon(if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint = Color.Red)
-                        Text(if (favorite) "  Nei preferiti" else "  Aggiungi ai preferiti", color = Color.White)
-                    }
-                    
-                    if (item.isMovie) {
-                        Button(onClick = onPlayMovie) {
-                            Icon(Icons.Default.PlayArrow, null)
-                            Text("  Riproduci", color = Color.White)
-                        }
-                        Button(
-                            onClick = { onCopy(LibraryEntry(provider.label, item)) },
-                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                                containerColor = Color(0x29, 0x31, 0x3E)
+        // Back Button
+        TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = DesktopColors.TextPrimary, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(strings.back, color = DesktopColors.TextPrimary)
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // Backdrop Hero Card
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(DesktopColors.Surface)
+                .border(1.dp, DesktopColors.Border, RoundedCornerShape(24.dp))
+        ) {
+            if (!item.backdropUrl.isNullOrBlank()) {
+                RemotePoster(item.backdropUrl, Modifier.matchParentSize())
+                Box(
+                    Modifier.matchParentSize().background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                DesktopColors.Background.copy(alpha = 0.95f),
+                                DesktopColors.Background.copy(alpha = 0.85f),
+                                DesktopColors.Background.copy(alpha = 0.65f)
                             )
+                        )
+                    )
+                )
+            }
+            Row(
+                modifier = Modifier.padding(32.dp),
+                horizontalArrangement = Arrangement.spacedBy(28.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                RemotePoster(
+                    item.posterUrl,
+                    Modifier.width(210.dp).height(310.dp).clip(RoundedCornerShape(16.dp)).border(1.dp, DesktopColors.Border, RoundedCornerShape(16.dp))
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        AccentBadge(provider.label.uppercase())
+                        MetaBadge(item.type.uppercase(), DesktopColors.TextBody)
+                        item.year?.takeIf { it.isNotBlank() }?.let { MetaBadge(it, DesktopColors.TextSecondary) }
+                        item.voteAverage?.let { MetaBadge("★ ${String.format("%.1f", it)}", DesktopColors.AccentGold) }
+                    }
+
+                    Text(item.name, style = MaterialTheme.typography.displaySmall, color = DesktopColors.TextPrimary)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(strings.synopsis, style = MaterialTheme.typography.labelMedium, color = DesktopColors.TextSecondary)
+                        Text(
+                            item.overview?.takeIf { it.isNotBlank() } ?: strings.noSynopsis,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = DesktopColors.TextBody,
+                            modifier = Modifier.widthIn(max = 600.dp)
+                        )
+                    }
+
+                    // Language switch for StreamingCommunity
+                    if (provider == Provider.STREAMING_COMMUNITY) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(strings.audioVersion, style = MaterialTheme.typography.labelMedium, color = DesktopColors.TextSecondary)
+                            listOf("it" to "IT", "en" to "EN").forEach { (code, label) ->
+                                val active = item.providerLanguage == code
+                                Surface(
+                                    modifier = Modifier.clickable { onSwitchLanguage(code) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (active) DesktopColors.Accent else DesktopColors.SurfaceHighlight
+                                ) {
+                                    Text(
+                                        label,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        color = if (active) DesktopColors.Background else DesktopColors.TextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Primary Actions
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (item.isMovie) {
+                            Button(
+                                onClick = onPlayMovie,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = DesktopColors.Accent, contentColor = DesktopColors.Background),
+                                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp)
+                            ) {
+                                Icon(Icons.Default.PlayArrow, null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (lastWatched != null && lastWatched.resumePositionMs > 0) strings.resumeLabel else strings.playMovie, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = { onCopy(LibraryEntry(provider.label, item)) },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, DesktopColors.Border)
+                            ) {
+                                Icon(Icons.Default.ContentCopy, null, tint = DesktopColors.TextPrimary, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(strings.copyLink, color = DesktopColors.TextPrimary)
+                            }
+                        } else if (lastWatched?.episode != null) {
+                            Button(
+                                onClick = onResumeLast,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = DesktopColors.Accent, contentColor = DesktopColors.Background),
+                                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp)
+                            ) {
+                                Icon(Icons.Default.PlayArrow, null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(strings.resumeEpisode(lastWatched.seasonNumber ?: 1, lastWatched.episode.number), fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onFavorite,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, if (favorite) DesktopColors.Danger.copy(alpha = 0.5f) else DesktopColors.Border),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
                         ) {
-                            Icon(Icons.Default.ContentCopy, null)
-                            Text("  Copia Link m3u8", color = Color.White)
+                            Icon(
+                                if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                null,
+                                tint = if (favorite) DesktopColors.Danger else DesktopColors.TextPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (favorite) strings.removeFavorite else strings.addFavorite, color = DesktopColors.TextPrimary)
                         }
                     }
                 }
             }
         }
     }
-    
-    if (!item.isMovie) {
+
+    if (isLoading) {
         item {
-            Text(
-                "Episodi",
-                style = MaterialTheme.typography.headlineMedium,
-                color = Color.White
-            )
-            if (seasons.size > 1) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
-                    items(seasons) { season ->
-                        Button(
-                            onClick = { onSeason(season) },
-                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                                containerColor = if (selectedSeason == season) Color(0xFFFF7900) else Color(0x29, 0x31, 0x3E)
-                            )
-                        ) { Text(season.name, color = Color.White) }
+            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = DesktopColors.Accent)
+            }
+        }
+    } else if (error != null) {
+        item {
+            Text(error, color = DesktopColors.Danger, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+
+    if (!item.isMovie && seasons.isNotEmpty()) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SectionHeader(strings.episodes)
+                selectedSeason?.let { season ->
+                    OutlinedButton(
+                        onClick = { onCopySeason(season) },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, DesktopColors.Border)
+                    ) {
+                        Icon(Icons.Default.ContentCopy, null, tint = DesktopColors.TextPrimary, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.copySeasonLinks, color = DesktopColors.TextPrimary, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
-            
-            if (selectedSeason != null) {
-                Button(
-                    onClick = { onCopySeason(selectedSeason) },
-                    modifier = Modifier.padding(vertical = 8.dp),
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                        containerColor = Color(0x29, 0x31, 0x3E)
-                    )
-                ) {
-                    Icon(Icons.Default.ContentCopy, null)
-                    Text("  Copia tutti i link della stagione", color = Color.White)
+            if (seasons.size > 1) {
+                Spacer(Modifier.height(12.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(seasons) { season ->
+                        val active = season == selectedSeason
+                        Surface(
+                            modifier = Modifier.clickable { onSeason(season) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (active) DesktopColors.Accent else DesktopColors.SurfaceVariant,
+                            border = BorderStroke(1.dp, if (active) DesktopColors.Accent else DesktopColors.Border)
+                        ) {
+                            Text(
+                                season.name,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                color = if (active) DesktopColors.Background else DesktopColors.TextPrimary,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
                 }
             }
         }
-        
+
         if (selectedSeason != null) {
             items(episodes, key = { it.id }) { episode ->
-                Card(
-                    Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { onPlayEpisode(episode) },
-                    colors = androidx.compose.material3.CardDefaults.cardColors(
-                        containerColor = Color(0x18, 0x1C, 0x25)
-                    )
+                val isLastWatchedEp = lastWatched?.episode?.id == episode.id
+                val progress = if (isLastWatchedEp && lastWatched != null && lastWatched.durationMs > 0) {
+                    (lastWatched.resumePositionMs.toFloat() / lastWatched.durationMs.toFloat()).coerceIn(0f, 1f)
+                } else 0f
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth().clickable { onPlayEpisode(episode) },
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isLastWatchedEp) DesktopColors.AccentTint else DesktopColors.Surface,
+                    border = BorderStroke(1.dp, if (isLastWatchedEp) DesktopColors.AccentBorder else DesktopColors.Border)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(16.dp)
-                    ) {
-                        Text(
-                            "E${episode.number} · ${episode.name}",
-                            Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = Color.White
-                        )
-                        androidx.compose.material3.IconButton(
-                            onClick = { onCopy(LibraryEntry(provider.label, item, selectedSeason.number, episode)) }
+                    Column {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            Icon(Icons.Default.ContentCopy, null, tint = Color.Gray, modifier = Modifier.size(20.dp))
+                            Box(
+                                modifier = Modifier.size(40.dp).background(DesktopColors.SurfaceVariant, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("${episode.number}", color = if (isLastWatchedEp) DesktopColors.Accent else DesktopColors.TextPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(episode.name, color = DesktopColors.TextPrimary, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                if (isLastWatchedEp && lastWatched != null && lastWatched.durationMs > lastWatched.resumePositionMs) {
+                                    Text(
+                                        "${strings.remainingPrefix} ${formatDuration(lastWatched.durationMs - lastWatched.resumePositionMs)}",
+                                        color = DesktopColors.Accent,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            }
+                            IconButton(onClick = { onCopy(LibraryEntry(provider.label, item, selectedSeason.number, episode)) }) {
+                                Icon(Icons.Default.ContentCopy, null, tint = DesktopColors.TextSecondary, modifier = Modifier.size(18.dp))
+                            }
+                            Box(
+                                modifier = Modifier.size(36.dp).background(DesktopColors.Accent, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.PlayArrow, null, tint = DesktopColors.Background, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                        if (progress > 0f) {
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier.fillMaxWidth().height(3.dp),
+                                color = DesktopColors.Accent,
+                                trackColor = Color.Transparent
+                            )
                         }
                     }
                 }
@@ -831,168 +1684,363 @@ private fun DetailsPage(
     }
 }
 
+/* ==========================================================================================
+   LIBRARY PAGES (CONTINUE WATCHING & FAVORITES)
+   ========================================================================================== */
 @Composable
 private fun LibraryPage(
+    strings: DesktopStrings,
     title: String,
+    emptyIcon: ImageVector,
+    emptyTitle: String,
+    emptyDesc: String,
     entries: List<LibraryEntry>,
-    open: (LibraryEntry) -> Unit,
-    resume: ((LibraryEntry) -> Unit)?,
-    remove: (LibraryEntry) -> Unit
-) = Column(verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxSize()) {
-    Text(
-        title,
-        style = MaterialTheme.typography.headlineLarge,
-        color = Color.White
-    )
+    isContinue: Boolean,
+    onExplore: () -> Unit,
+    onOpen: (LibraryEntry) -> Unit,
+    onResume: ((LibraryEntry) -> Unit)?,
+    onRemove: (LibraryEntry) -> Unit
+) = Column(verticalArrangement = Arrangement.spacedBy(24.dp), modifier = Modifier.fillMaxSize()) {
+    Text(title, style = MaterialTheme.typography.headlineMedium, color = DesktopColors.TextPrimary)
+
     if (entries.isEmpty()) {
-        Text("Nessun elemento salvato.", color = Color.Gray)
-    } else {
+        EmptyStateCard(emptyIcon, emptyTitle, emptyDesc, strings.searchCta, onExplore)
+    } else if (isContinue) {
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 160.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            columns = GridCells.Adaptive(minSize = 248.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxSize()
         ) {
             items(entries, key = { "${it.provider}-${it.item.id}" }) { entry ->
                 Box {
-                    MediaCard(entry.item, { open(entry) }, entry)
-                    androidx.compose.material3.IconButton(
-                        onClick = { remove(entry) },
-                        modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).background(Color.Black.copy(alpha = 0.5f), androidx.compose.foundation.shape.CircleShape)
+                    ContinueWatchingCardDesktop(
+                        strings = strings,
+                        entry = entry,
+                        onOpen = { onOpen(entry) },
+                        onPlay = { onResume?.invoke(entry) ?: onOpen(entry) }
+                    )
+                    IconButton(
+                        onClick = { onRemove(entry) },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .size(30.dp)
+                            .background(Color.Black.copy(alpha = 0.7f), CircleShape)
                     ) {
                         Icon(Icons.Default.Close, null, tint = Color.White, modifier = Modifier.size(16.dp))
                     }
                 }
             }
         }
+    } else {
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 172.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            items(entries, key = { "${it.provider}-${it.item.id}" }) { entry ->
+                MediaCard(
+                    item = entry.item,
+                    open = { onOpen(entry) },
+                    entry = entry,
+                    isFavorite = true,
+                    onToggleFavorite = { onRemove(entry) }
+                )
+            }
+        }
     }
 }
 
+@Composable
+private fun EmptyStateCard(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    ctaLabel: String?,
+    onCta: (() -> Unit)?
+) = Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = DesktopColors.Surface,
+        border = BorderStroke(1.dp, DesktopColors.Border),
+        modifier = Modifier.widthIn(max = 460.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .background(DesktopColors.AccentTint, CircleShape)
+                    .border(1.dp, DesktopColors.AccentBorder, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, null, tint = DesktopColors.Accent, modifier = Modifier.size(32.dp))
+            }
+            Text(title, style = MaterialTheme.typography.titleLarge, color = DesktopColors.TextPrimary, textAlign = TextAlign.Center)
+            if (description.isNotBlank()) {
+                Text(description, style = MaterialTheme.typography.bodyMedium, color = DesktopColors.TextSecondary, textAlign = TextAlign.Center)
+            }
+            if (ctaLabel != null && onCta != null) {
+                Button(
+                    onClick = onCta,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = DesktopColors.Accent, contentColor = DesktopColors.Background),
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp)
+                ) {
+                    Text(ctaLabel, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+/* ==========================================================================================
+   SETTINGS PAGE (FULL ANDROID PARITY)
+   ========================================================================================== */
+@Composable
+private fun SettingsPage(
+    strings: DesktopStrings,
+    appLanguage: String,
+    providerLanguage: String,
+    subtitleLanguage: String,
+    customTmdbKey: String,
+    status: String,
+    onAppLanguage: (String) -> Unit,
+    onProviderLanguage: (String) -> Unit,
+    onSubtitleLanguage: (String) -> Unit,
+    onSaveTmdbKey: (String) -> Unit,
+    onRestartOnboarding: () -> Unit,
+    onResetHistory: () -> Unit,
+    onRefreshDomains: () -> Unit
+) {
+    var showConfirm by remember { mutableStateOf(false) }
+    var tmdbDraft by remember(customTmdbKey) { mutableStateOf(customTmdbKey) }
+
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(24.dp),
+        contentPadding = PaddingValues(bottom = 48.dp),
+        modifier = Modifier.widthIn(max = 760.dp)
+    ) {
+        item {
+            Text(strings.settingsTitle, style = MaterialTheme.typography.headlineMedium, color = DesktopColors.TextPrimary)
+        }
+
+        // Language Section
+        item {
+            SettingsCard(strings.languageSection) {
+                Text(strings.appLanguageTitle, style = MaterialTheme.typography.bodyMedium, color = DesktopColors.TextBody)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ALL_DESKTOP_LANGUAGES.forEach { lang ->
+                        SettingPill(lang.displayName, appLanguage == lang.code) { onAppLanguage(lang.code) }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Text(strings.audioLanguageTitle, style = MaterialTheme.typography.bodyMedium, color = DesktopColors.TextBody)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingPill("Italiano", providerLanguage == "it") { onProviderLanguage("it") }
+                    SettingPill("English", providerLanguage == "en") { onProviderLanguage("en") }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Text(strings.subtitleLanguageTitle, style = MaterialTheme.typography.bodyMedium, color = DesktopColors.TextBody)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    SettingPill("Off", subtitleLanguage == "off") { onSubtitleLanguage("off") }
+                    ALL_DESKTOP_LANGUAGES.forEach { lang ->
+                        SettingPill(lang.displayName, subtitleLanguage == lang.code) { onSubtitleLanguage(lang.code) }
+                    }
+                }
+            }
+        }
+
+        // Providers & TMDB Section
+        item {
+            SettingsCard(strings.updatesSection) {
+                Text(strings.updateDesc, style = MaterialTheme.typography.bodyMedium, color = DesktopColors.TextSecondary)
+                Button(
+                    onClick = onRefreshDomains,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = DesktopColors.Accent, contentColor = DesktopColors.Background)
+                ) {
+                    Icon(Icons.Default.Refresh, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.updateNow, fontWeight = FontWeight.Bold)
+                }
+
+                HorizontalDivider(color = DesktopColors.Border, modifier = Modifier.padding(vertical = 8.dp))
+                Text(strings.tmdbKeyTitle, style = MaterialTheme.typography.bodyMedium, color = DesktopColors.TextBody)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = tmdbDraft,
+                        onValueChange = { tmdbDraft = it },
+                        placeholder = { Text(strings.tmdbKeyHint, color = DesktopColors.TextSecondary) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = { onSaveTmdbKey(tmdbDraft) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.height(54.dp)
+                    ) { Text(strings.saveKey) }
+                }
+            }
+        }
+
+        // Data & Tutorial Section
+        item {
+            SettingsCard(strings.dataSection) {
+                Text(strings.shortcutsHint, style = MaterialTheme.typography.labelSmall, color = DesktopColors.TextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(
+                        onClick = onRestartOnboarding,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, DesktopColors.Border)
+                    ) {
+                        Icon(Icons.Default.Replay, null, tint = DesktopColors.TextPrimary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.restartOnboarding, color = DesktopColors.TextPrimary)
+                    }
+                    Button(
+                        onClick = { showConfirm = true },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = DesktopColors.Danger, contentColor = Color.White)
+                    ) {
+                        Icon(Icons.Default.Delete, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.clearHistory, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(strings.versionLabel, style = MaterialTheme.typography.labelSmall, color = DesktopColors.TextSecondary)
+                Text(status, style = MaterialTheme.typography.labelSmall, color = DesktopColors.Accent)
+            }
+        }
+    }
+
+    if (showConfirm) {
+        AlertDialog(
+            onDismissRequest = { showConfirm = false },
+            containerColor = DesktopColors.Surface,
+            title = { Text(strings.confirm, color = DesktopColors.TextPrimary) },
+            text = { Text(strings.clearHistoryConfirm, color = DesktopColors.TextBody) },
+            confirmButton = {
+                Button(
+                    onClick = { onResetHistory(); showConfirm = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = DesktopColors.Danger, contentColor = Color.White),
+                    shape = RoundedCornerShape(10.dp)
+                ) { Text(strings.confirm) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirm = false }) { Text(strings.cancel, color = DesktopColors.TextSecondary) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) = Surface(
+    shape = RoundedCornerShape(20.dp),
+    color = DesktopColors.Surface,
+    border = BorderStroke(1.dp, DesktopColors.Border),
+    modifier = Modifier.fillMaxWidth()
+) {
+    Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium, color = DesktopColors.Accent, fontWeight = FontWeight.Bold)
+        content()
+    }
+}
+
+@Composable
+private fun SettingPill(label: String, selected: Boolean, onClick: () -> Unit) = Surface(
+    modifier = Modifier.clickable(onClick = onClick),
+    shape = RoundedCornerShape(10.dp),
+    color = if (selected) DesktopColors.Accent else DesktopColors.SurfaceVariant,
+    border = BorderStroke(1.dp, if (selected) DesktopColors.Accent else DesktopColors.Border)
+) {
+    Text(
+        label,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+        color = if (selected) DesktopColors.Background else DesktopColors.TextPrimary,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        style = MaterialTheme.typography.labelMedium
+    )
+}
+
+/* ==========================================================================================
+   HELPERS & SCRAPER BRIDGE
+   ========================================================================================== */
 private fun formatDuration(ms: Long): String {
-    val totalSeconds = ms / 1000
+    val totalSeconds = (ms / 1000).coerceAtLeast(0)
     val hours = totalSeconds / 3600
     val minutes = (totalSeconds % 3600) / 60
     return if (hours > 0) "${hours}h ${minutes}m" else "${minutes}m"
 }
 
 @Composable
-private fun SettingsPage(status: String, onResetHistory: () -> Unit, refresh: () -> Unit) {
-    var showConfirm by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text(
-            "Impostazioni",
-            style = MaterialTheme.typography.headlineLarge
-        ); Text("Aggiorna i domini predefiniti dei provider quando un indirizzo non risponde."); Button(
-        onClick = refresh
-    ) { Text("Aggiorna domini provider") }
-
-        androidx.compose.material3.HorizontalDivider(color = Color.DarkGray)
-
-        Text("Cronologia", color = Color(0xFFFF7900), style = MaterialTheme.typography.titleMedium)
-        Button(
-            onClick = { showConfirm = true },
-            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color(0xFFB71C1C))
-        ) {
-            Icon(Icons.Default.Close, null)
-            Text("  Cancella cronologia contenuti")
-        }
-
-        if (showConfirm) {
-            androidx.compose.material3.AlertDialog(
-                onDismissRequest = { showConfirm = false },
-                title = { Text("Conferma") },
-                text = { Text("Sei sicuro di voler cancellare tutta la cronologia dei contenuti visti?") },
-                confirmButton = {
-                    Button(onClick = {
-                        onResetHistory()
-                        showConfirm = false
-                    }) { Text("Conferma") }
-                },
-                dismissButton = {
-                    androidx.compose.material3.TextButton(onClick = { showConfirm = false }) { Text("Annulla") }
-                }
-            )
-        }
-
-        Text(status, color = Color.LightGray)
-    }
-}
-
-/** Downloads poster images off the UI thread; a neutral card is shown when an image is unavailable. */
-@Composable
 private fun RemotePoster(url: String?, modifier: Modifier) {
-    var image by remember(url) { mutableStateOf<ImageBitmap?>(null) }; LaunchedEffect(url) {
-        image = url?.let {
+    var image by remember(url) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(url) {
+        image = url?.takeIf { it.isNotBlank() && !it.endsWith("null") }?.let {
             runCatching {
                 withContext(Dispatchers.IO) {
-                    val request =
-                        Request.Builder().url(it).header("User-Agent", HttpClient.USER_AGENT)
-                            .build(); HttpClient.client.newCall(request).execute().use { response ->
-                    if (response.isSuccessful) response.body?.byteStream()?.use(ImageIO::read)
-                        ?.toComposeImageBitmap() else null
-                }
+                    val request = Request.Builder().url(it).header("User-Agent", HttpClient.USER_AGENT).build()
+                    HttpClient.client.newCall(request).execute().use { response ->
+                        if (response.isSuccessful) response.body?.byteStream()?.use(ImageIO::read)?.toComposeImageBitmap() else null
+                    }
                 }
             }.getOrNull()
         }
-    }; Box(
-        modifier.background(Color(0xFF2A303B)),
-        contentAlignment = Alignment.Center
-    ) {
+    }
+    Box(modifier.background(DesktopColors.SurfaceHighlight), contentAlignment = Alignment.Center) {
         image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-            ?: Text("STREAMFORGE", color = Color(0xFFFF7900))
+            ?: Text("SF", color = DesktopColors.Accent.copy(alpha = 0.5f), fontWeight = FontWeight.Bold, fontSize = 20.sp)
     }
 }
 
 private fun displayTitle(entry: LibraryEntry) =
-    entry.episode?.let { "${entry.item.name} · E${it.number}" } ?: entry.item.name
+    entry.episode?.let { "${entry.item.name} · S${entry.seasonNumber ?: 1}E${it.number}" } ?: entry.item.name
 
 private suspend fun search(provider: Provider, query: String): List<MediaItem> = when (provider) {
-    Provider.STREAMING_COMMUNITY -> Scraper.searchStreamingCommunity(query); Provider.ANIME_UNITY -> Scraper.searchAnimeUnity(
-        query
-    ); Provider.ANIME_WORLD -> Scraper.searchAnimeWorld(query); Provider.EURO_STREAMING -> Scraper.searchEuroStreaming(
-        query
-    ); Provider.CINEZO -> Scraper.searchCinezo(query)
+    Provider.STREAMING_COMMUNITY -> Scraper.searchStreamingCommunity(query)
+    Provider.ANIME_UNITY -> Scraper.searchAnimeUnity(query)
+    Provider.ANIME_WORLD -> Scraper.searchAnimeWorld(query)
+    Provider.EURO_STREAMING -> Scraper.searchEuroStreaming(query)
+    Provider.CINEZO -> Scraper.searchCinezo(query)
 }
 
-private suspend fun loadSeasons(provider: Provider, item: MediaItem): List<Season> =
-    when (provider) {
-        Provider.STREAMING_COMMUNITY -> Scraper.getStreamingCommunitySeasons(item); Provider.EURO_STREAMING -> Scraper.getEuroStreamingSeasons(
-        item
-    ); Provider.CINEZO -> Scraper.getCinezoSeasons(item); else -> emptyList()
-    }
+private suspend fun loadSeasons(provider: Provider, item: MediaItem): List<Season> = when (provider) {
+    Provider.STREAMING_COMMUNITY -> Scraper.getStreamingCommunitySeasons(item)
+    Provider.EURO_STREAMING -> Scraper.getEuroStreamingSeasons(item)
+    Provider.CINEZO -> Scraper.getCinezoSeasons(item)
+    else -> emptyList()
+}
 
-private suspend fun loadEpisodes(
-    provider: Provider,
-    item: MediaItem,
-    season: Season
-): List<Episode> = when (provider) {
-    Provider.STREAMING_COMMUNITY -> Scraper.getStreamingCommunityEpisodes(
-        item,
-        season.number
-    ); else -> season.episodes
+private suspend fun loadEpisodes(provider: Provider, item: MediaItem, season: Season): List<Episode> = when (provider) {
+    Provider.STREAMING_COMMUNITY -> Scraper.getStreamingCommunityEpisodes(item, season.number)
+    else -> season.episodes
 }
 
 private suspend fun resolve(entry: LibraryEntry): String = when (Provider.from(entry.provider)) {
-    Provider.STREAMING_COMMUNITY -> Scraper.extractStreamingCommunityUrl(
-        entry.item,
-        entry.episode?.id
-    ); Provider.ANIME_UNITY -> Scraper.extractAnimeUnityUrl(
-        entry.episode?.id ?: entry.item.id
-    ); Provider.ANIME_WORLD -> Scraper.extractAnimeWorldUrl(
-        entry.item,
-        entry.episode?.id
-    ); Provider.EURO_STREAMING -> Scraper.extractEuroStreamingUrl(
-        entry.item,
-        entry.seasonNumber ?: 1,
-        entry.episode?.number ?: 1
-    ); Provider.CINEZO -> Scraper.extractCinezoUrl(
-        entry.item,
-        entry.seasonNumber,
-        entry.episode?.number
-    )
+    Provider.STREAMING_COMMUNITY -> Scraper.extractStreamingCommunityUrl(entry.item, entry.episode?.id)
+    Provider.ANIME_UNITY -> Scraper.extractAnimeUnityUrl(entry.episode?.id ?: entry.item.id)
+    Provider.ANIME_WORLD -> Scraper.extractAnimeWorldUrl(entry.item, entry.episode?.id)
+    Provider.EURO_STREAMING -> Scraper.extractEuroStreamingUrl(entry.item, entry.seasonNumber ?: 1, entry.episode?.number ?: 1)
+    Provider.CINEZO -> Scraper.extractCinezoUrl(entry.item, entry.seasonNumber, entry.episode?.number)
 }
 
-/** Media segments must receive the same origin context used while resolving their source URL. */
 private fun playbackHeadersFor(provider: Provider): Map<String, String> {
     val domainKey = when (provider) {
         Provider.STREAMING_COMMUNITY -> "streamingcommunity"

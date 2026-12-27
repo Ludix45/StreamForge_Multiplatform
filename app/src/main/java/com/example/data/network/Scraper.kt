@@ -858,8 +858,8 @@ object Scraper {
     }
 
     suspend fun enrichWithTMDB(item: MediaItem): MediaItem = withContext(Dispatchers.IO) {
-        // Se ha già un poster TMDB o è Cinezo (che usa già TMDB), non facciamo nulla
-        if (!item.posterUrl.isNullOrBlank() && item.posterUrl!!.contains("tmdb.org")) return@withContext item
+        // Note: enrichWithTMDB already checks if posterUrl contains tmdb.org; let's also allow enriching when overview is missing
+        if (!item.posterUrl.isNullOrBlank() && item.posterUrl!!.contains("tmdb.org") && !item.overview.isNullOrBlank()) return@withContext item
         
         val type = if (item.isMovie) "movie" else "tv"
         // Pulizia nome: rimuove (2024), (SUB), [ITA] etc per migliorare il matching su TMDB
@@ -872,15 +872,24 @@ object Scraper {
         val encodedQuery = URLEncoder.encode(cleanName, "UTF-8")
         
         try {
-            val url = "https://api.themoviedb.org/3/search/$type?api_key=$tmdbApiKey&query=$encodedQuery&language=it"
+            val lang = apiLanguage.ifBlank { "it-IT" }
+            val url = "https://api.themoviedb.org/3/search/$type?api_key=$tmdbApiKey&query=$encodedQuery&language=$lang"
             val json = HttpClient.get(url)
             val results = JSONObject(json).optJSONArray("results")
             if (results != null && results.length() > 0) {
                 val match = results.getJSONObject(0)
                 val path = match.optString("poster_path", "")
-                if (path.isNotEmpty() && path != "null") {
-                    return@withContext item.copy(posterUrl = "https://image.tmdb.org/t/p/w500$path")
-                }
+                val backdropPath = match.optString("backdrop_path", "")
+                val overview = match.optString("overview", "").takeIf { it.isNotBlank() && it != "null" }
+                val rating = match.optDouble("vote_average", 0.0).takeIf { it > 0.0 }
+                val newPoster = if (path.isNotEmpty() && path != "null") "https://image.tmdb.org/t/p/w500$path" else item.posterUrl
+                val newBackdrop = if (backdropPath.isNotEmpty() && backdropPath != "null") "https://image.tmdb.org/t/p/w1280$backdropPath" else item.backdropUrl
+                return@withContext item.copy(
+                    posterUrl = newPoster,
+                    backdropUrl = newBackdrop,
+                    overview = overview ?: item.overview,
+                    voteAverage = rating ?: item.voteAverage
+                )
             }
         } catch (e: Exception) {
             Log.e(TAG, "TMDB Enrichment failed for ${item.name}", e)
@@ -1159,6 +1168,9 @@ object Scraper {
                 val id = obj.optLong("id")
                 val title = obj.optString("title").takeIf { it.isNotBlank() } ?: obj.optString("name")
                 val posterPath = obj.optString("poster_path")
+                val backdropPath = obj.optString("backdrop_path")
+                val overview = obj.optString("overview").takeIf { it.isNotBlank() && it != "null" }
+                val rating = obj.optDouble("vote_average", 0.0).takeIf { it > 0.0 }
                 val releaseDate = obj.optString("release_date").takeIf { it.isNotBlank() } ?: obj.optString("first_air_date")
                 val year = releaseDate.split("-").firstOrNull() ?: ""
                 results.add(MediaItem(
@@ -1166,9 +1178,12 @@ object Scraper {
                     name = title,
                     type = type,
                     slug = "tmdb_home_item",
-                    posterUrl = "https://image.tmdb.org/t/p/w500$posterPath",
+                    posterUrl = if (posterPath.isNotBlank() && posterPath != "null") "https://image.tmdb.org/t/p/w500$posterPath" else null,
                     year = year,
-                    providerLanguage = defaultProviderLanguage
+                    providerLanguage = defaultProviderLanguage,
+                    overview = overview,
+                    backdropUrl = if (backdropPath.isNotBlank() && backdropPath != "null") "https://image.tmdb.org/t/p/w1280$backdropPath" else null,
+                    voteAverage = rating
                 ))
             }
         } catch (e: Exception) {
@@ -1188,6 +1203,9 @@ object Scraper {
                 val id = obj.optLong("id")
                 val title = obj.optString("title")
                 val posterPath = obj.optString("poster_path")
+                val backdropPath = obj.optString("backdrop_path")
+                val overview = obj.optString("overview").takeIf { it.isNotBlank() && it != "null" }
+                val rating = obj.optDouble("vote_average", 0.0).takeIf { it > 0.0 }
                 val releaseDate = obj.optString("release_date")
                 val year = releaseDate.split("-").firstOrNull() ?: ""
                 results.add(MediaItem(
@@ -1195,9 +1213,12 @@ object Scraper {
                     name = title,
                     type = "movie",
                     slug = "tmdb_home_item",
-                    posterUrl = "https://image.tmdb.org/t/p/w500$posterPath",
+                    posterUrl = if (posterPath.isNotBlank() && posterPath != "null") "https://image.tmdb.org/t/p/w500$posterPath" else null,
                     year = year,
-                    providerLanguage = defaultProviderLanguage
+                    providerLanguage = defaultProviderLanguage,
+                    overview = overview,
+                    backdropUrl = if (backdropPath.isNotBlank() && backdropPath != "null") "https://image.tmdb.org/t/p/w1280$backdropPath" else null,
+                    voteAverage = rating
                 ))
             }
         } catch (e: Exception) {
@@ -1218,6 +1239,9 @@ object Scraper {
                 val id = obj.optLong("id")
                 val title = obj.optString("title").takeIf { it.isNotBlank() } ?: obj.optString("name")
                 val posterPath = obj.optString("poster_path")
+                val backdropPath = obj.optString("backdrop_path")
+                val overview = obj.optString("overview").takeIf { it.isNotBlank() && it != "null" }
+                val rating = obj.optDouble("vote_average", 0.0).takeIf { it > 0.0 }
                 val releaseDate = obj.optString("release_date").takeIf { it.isNotBlank() } ?: obj.optString("first_air_date")
                 val year = releaseDate.split("-").firstOrNull() ?: ""
                 results.add(MediaItem(
@@ -1225,9 +1249,12 @@ object Scraper {
                     name = title,
                     type = type,
                     slug = "tmdb_home_item",
-                    posterUrl = "https://image.tmdb.org/t/p/w500$posterPath",
+                    posterUrl = if (posterPath.isNotBlank() && posterPath != "null") "https://image.tmdb.org/t/p/w500$posterPath" else null,
                     year = year,
-                    providerLanguage = defaultProviderLanguage
+                    providerLanguage = defaultProviderLanguage,
+                    overview = overview,
+                    backdropUrl = if (backdropPath.isNotBlank() && backdropPath != "null") "https://image.tmdb.org/t/p/w1280$backdropPath" else null,
+                    voteAverage = rating
                 ))
             }
         } catch (e: Exception) {

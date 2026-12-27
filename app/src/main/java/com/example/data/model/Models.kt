@@ -9,7 +9,10 @@ data class MediaItem(
     val slug: String,
     val posterUrl: String?,
     val year: String?,
-    val providerLanguage: String = "it"  // "it" or "en" for StreamingCommunity
+    val providerLanguage: String = "it",  // "it" or "en" for StreamingCommunity
+    val overview: String? = null,
+    val backdropUrl: String? = null,
+    val voteAverage: Double? = null
 ) : Serializable {
     val isMovie: Boolean get() = type.lowercase() in listOf("film", "movie", "ova")
 }

@@ -91,10 +91,13 @@ compose.desktop {
             // Gradle builds the package format supported by the current host OS.
             targetFormats(TargetFormat.Msi, TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.Dmg)
             packageName = "StreamForge"
-            packageVersion = "1.3.0"
+            packageVersion = "1.4.0"
             vendor = "StreamForge"
-            description = "Desktop companion for authorized StreamForge playback sources"
-            appResourcesRootDir.set(project.file("packagingDir"))
+            description = "Desktop companion for StreamForge playback sources"
+            val packagingDir = project.file("packagingDir")
+            if (packagingDir.exists()) {
+                appResourcesRootDir.set(packagingDir)
+            }
 
 
 

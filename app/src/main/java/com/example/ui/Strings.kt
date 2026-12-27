@@ -80,6 +80,17 @@ interface StreamForgeStrings {
     val onboarding_fav_desc: String
     val onboarding_next: String
     val onboarding_start: String
+
+    val update_screen_checking: String
+    val update_screen_available: String
+    val update_screen_later: String
+    val update_screen_install_now: String
+    val update_screen_downloading: String
+    val update_screen_install: String
+    val update_screen_data_preserved: String
+    val update_screen_whats_new: String
+    val update_screen_allow_install: String
+    val update_screen_up_to_date: String
 }
 
 object ItalianStrings : StreamForgeStrings {
@@ -158,6 +169,16 @@ object ItalianStrings : StreamForgeStrings {
     override val onboarding_fav_desc = "Salva i tuoi preferiti e riprendi la visione esattamente da dove avevi lasciato."
     override val onboarding_next = "Avanti"
     override val onboarding_start = "Inizia Ora"
+    override val update_screen_checking = "Controllo aggiornamenti..."
+    override val update_screen_available = "Aggiornamento disponibile"
+    override val update_screen_later = "Più tardi"
+    override val update_screen_install_now = "Aggiorna ora"
+    override val update_screen_downloading = "Download aggiornamento..."
+    override val update_screen_install = "Installa aggiornamento"
+    override val update_screen_data_preserved = "Aggiornamento in-place: preferiti, cronologia e impostazioni vengono conservati."
+    override val update_screen_whats_new = "Novità"
+    override val update_screen_allow_install = "Consenti l'installazione di app sconosciute, poi tocca di nuovo Installa."
+    override val update_screen_up_to_date = "Sei alla ultima versione"
 }
 
 object EnglishStrings : StreamForgeStrings {
@@ -236,6 +257,16 @@ object EnglishStrings : StreamForgeStrings {
     override val onboarding_fav_desc = "Save your favorites and resume watching exactly where you left off."
     override val onboarding_next = "Next"
     override val onboarding_start = "Start Now"
+    override val update_screen_checking = "Checking for updates..."
+    override val update_screen_available = "Update available"
+    override val update_screen_later = "Later"
+    override val update_screen_install_now = "Update now"
+    override val update_screen_downloading = "Downloading update..."
+    override val update_screen_install = "Install update"
+    override val update_screen_data_preserved = "In-place update: favorites, history and settings are preserved."
+    override val update_screen_whats_new = "What's new"
+    override val update_screen_allow_install = "Allow installing unknown apps, then tap Install again."
+    override val update_screen_up_to_date = "You're on the latest version"
 }
 
 object SpanishStrings : StreamForgeStrings {
@@ -313,6 +344,16 @@ object SpanishStrings : StreamForgeStrings {
     override val onboarding_fav_title = "No pierdas el hilo"
     override val onboarding_fav_desc = "Guarda tus favoritos y reanuda la visualización exactamente donde la dejaste."
     override val onboarding_next = "Siguiente"
+    override val update_screen_checking = "Buscando actualizaciones..."
+    override val update_screen_available = "Actualización disponible"
+    override val update_screen_later = "Más tarde"
+    override val update_screen_install_now = "Actualizar ahora"
+    override val update_screen_downloading = "Descargando actualización..."
+    override val update_screen_install = "Instalar actualización"
+    override val update_screen_data_preserved = "Actualización in-place: favoritos, historial y ajustes se conservan."
+    override val update_screen_whats_new = "Novedades"
+    override val update_screen_allow_install = "Permite instalar apps desconocidas y pulsa Instalar de nuevo."
+    override val update_screen_up_to_date = "Estás en la última versión"
     override val onboarding_start = "Empezar ahora"
 }
 
@@ -392,6 +433,16 @@ object FrenchStrings : StreamForgeStrings {
     override val onboarding_fav_desc = "Enregistrez vos favoris et reprenez la lecture exactement là où vous vous étiez arrêté."
     override val onboarding_next = "Suivant"
     override val onboarding_start = "Commencer maintenant"
+    override val update_screen_checking = "Recherche de mises à jour..."
+    override val update_screen_available = "Mise à jour disponible"
+    override val update_screen_later = "Plus tard"
+    override val update_screen_install_now = "Mettre à jour"
+    override val update_screen_downloading = "Téléchargement de la mise à jour..."
+    override val update_screen_install = "Installer la mise à jour"
+    override val update_screen_data_preserved = "Mise à jour in-place : favoris, historique et réglages sont conservés."
+    override val update_screen_whats_new = "Nouveautés"
+    override val update_screen_allow_install = "Autorisez l'installation d'apps inconnues, puis appuyez sur Installer."
+    override val update_screen_up_to_date = "Vous êtes à jour"
 }
 
 val LocalStreamForgeStrings = compositionLocalOf<StreamForgeStrings> { ItalianStrings }

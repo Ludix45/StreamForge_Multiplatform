@@ -41,7 +41,16 @@
       zoomFill: "Riempi",
       episodes: "Episodi",
       overview: "Trama",
-      version: "StreamForge per LG webOS v1.0.0"
+      version: "StreamForge per LG webOS v1.0.1",
+      updateChecking: "Controllo aggiornamenti...",
+      updateAvailable: "Aggiornamento disponibile",
+      updateCurrentLabel: "Versione attuale",
+      updateNewLabel: "Nuova versione",
+      updateInstallNow: "Scarica aggiornamento",
+      updateLater: "Più tardi",
+      updateWhatsNew: "Novità",
+      updatePreserved: "Aggiornamento in-place: preferiti, cronologia e impostazioni restano salvati sul dispositivo.",
+      updateDownloadStarted: "Download avviato. Installa il nuovo IPK: i tuoi dati verranno conservati."
     },
     en: {
       home: "Home",
@@ -84,7 +93,16 @@
       zoomFill: "Fill",
       episodes: "Episodes",
       overview: "Overview",
-      version: "StreamForge for LG webOS v1.0.0"
+      version: "StreamForge for LG webOS v1.0.1",
+      updateChecking: "Checking for updates...",
+      updateAvailable: "Update available",
+      updateCurrentLabel: "Current version",
+      updateNewLabel: "New version",
+      updateInstallNow: "Download update",
+      updateLater: "Later",
+      updateWhatsNew: "What's new",
+      updatePreserved: "In-place update: favorites, history and settings stay saved on the device.",
+      updateDownloadStarted: "Download started. Install the new IPK: your data will be preserved."
     },
     es: {
       home: "Inicio",
@@ -127,7 +145,16 @@
       zoomFill: "Llenar",
       episodes: "Episodios",
       overview: "Sinopsis",
-      version: "StreamForge para LG webOS v1.0.0"
+      version: "StreamForge para LG webOS v1.0.1",
+      updateChecking: "Buscando actualizaciones...",
+      updateAvailable: "Actualización disponible",
+      updateCurrentLabel: "Versión actual",
+      updateNewLabel: "Nueva versión",
+      updateInstallNow: "Descargar actualización",
+      updateLater: "Más tarde",
+      updateWhatsNew: "Novedades",
+      updatePreserved: "Actualización in-place: favoritos, historial y ajustes permanecen en el dispositivo.",
+      updateDownloadStarted: "Descarga iniciada. Instala el nuevo IPK: tus datos se conservarán."
     },
     fr: {
       home: "Accueil",
@@ -170,7 +197,16 @@
       zoomFill: "Remplir",
       episodes: "Épisodes",
       overview: "Synopsis",
-      version: "StreamForge pour LG webOS v1.0.0"
+      version: "StreamForge pour LG webOS v1.0.1",
+      updateChecking: "Recherche de mises à jour...",
+      updateAvailable: "Mise à jour disponible",
+      updateCurrentLabel: "Version actuelle",
+      updateNewLabel: "Nouvelle version",
+      updateInstallNow: "Télécharger la mise à jour",
+      updateLater: "Plus tard",
+      updateWhatsNew: "Nouveautés",
+      updatePreserved: "Mise à jour in-place : favoris, historique et réglages restent enregistrés sur l'appareil.",
+      updateDownloadStarted: "Téléchargement lancé. Installez le nouvel IPK : vos données seront conservées."
     }
   };
 })();

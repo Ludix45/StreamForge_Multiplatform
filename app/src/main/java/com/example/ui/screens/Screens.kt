@@ -151,6 +151,8 @@ fun AppNavigator(viewModel: MainViewModel) {
             }
         }
 
+        var showUpdateGate by remember { mutableStateOf(true) }
+
         if (currentScreen == Screen.PLAYER) {
             PlayerScreen(
                 viewModel = viewModel,
@@ -375,6 +377,9 @@ fun AppNavigator(viewModel: MainViewModel) {
         }
         if (!isOnboardingCompleted) {
             OnboardingScreen(onFinished = { viewModel.completeOnboarding() })
+        }
+        if (showUpdateGate) {
+            AppUpdateOverlay(onDismiss = { showUpdateGate = false })
         }
     }
 }

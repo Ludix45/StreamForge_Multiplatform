@@ -104,6 +104,18 @@ interface DesktopStrings {
     val historyCleared: String
     val versionLabel: String
 
+    // Startup update screen
+    val updateChecking: String
+    val updateAvailableTitle: String
+    val updateLater: String
+    val updateInstallNow: String
+    val updateDownloading: String
+    val updateInstall: String
+    val updatePreservedNote: String
+    val updateWhatsNew: String
+    val updateErrorTitle: String
+    val updateRetry: String
+
     // Onboarding
     val onboarding1Title: String
     val onboarding1Desc: String
@@ -211,7 +223,17 @@ object DesktopItalianStrings : DesktopStrings {
     override val clearHistory = "Cancella cronologia"
     override val clearHistoryConfirm = "Sei sicuro di voler cancellare tutta la cronologia e i consigli personalizzati?"
     override val historyCleared = "Cronologia cancellata."
-    override val versionLabel = "StreamForge Desktop v1.4.0"
+    override val versionLabel = "StreamForge Desktop v1.4.1"
+    override val updateChecking = "Controllo aggiornamenti..."
+    override val updateAvailableTitle = "Aggiornamento disponibile"
+    override val updateLater = "Più tardi"
+    override val updateInstallNow = "Aggiorna ora"
+    override val updateDownloading = "Download aggiornamento..."
+    override val updateInstall = "Installa aggiornamento"
+    override val updatePreservedNote = "Aggiornamento in-place: preferiti, cronologia e impostazioni vengono conservati."
+    override val updateWhatsNew = "Novità"
+    override val updateErrorTitle = "Impossibile verificare gli aggiornamenti"
+    override val updateRetry = "Riprova"
 
     override val onboarding1Title = "Benvenuto su StreamForge"
     override val onboarding1Desc = "Il tuo cinema desktop: veloce, elegante e progettato per mettere il contenuto al primo posto."
@@ -319,7 +341,17 @@ object DesktopEnglishStrings : DesktopStrings {
     override val clearHistory = "Clear history"
     override val clearHistoryConfirm = "Are you sure you want to clear your entire watch history and recommendations?"
     override val historyCleared = "History cleared."
-    override val versionLabel = "StreamForge Desktop v1.4.0"
+    override val versionLabel = "StreamForge Desktop v1.4.1"
+    override val updateChecking = "Checking for updates..."
+    override val updateAvailableTitle = "Update available"
+    override val updateLater = "Later"
+    override val updateInstallNow = "Update now"
+    override val updateDownloading = "Downloading update..."
+    override val updateInstall = "Install update"
+    override val updatePreservedNote = "In-place update: favorites, history and settings are preserved."
+    override val updateWhatsNew = "What's new"
+    override val updateErrorTitle = "Unable to check for updates"
+    override val updateRetry = "Retry"
 
     override val onboarding1Title = "Welcome to StreamForge"
     override val onboarding1Desc = "Your desktop cinema: fast, focused, and crafted to put every story front and center."
@@ -427,7 +459,17 @@ object DesktopSpanishStrings : DesktopStrings {
     override val clearHistory = "Borrar historial"
     override val clearHistoryConfirm = "¿Seguro que quieres borrar todo el historial?"
     override val historyCleared = "Historial borrado."
-    override val versionLabel = "StreamForge Desktop v1.4.0"
+    override val versionLabel = "StreamForge Desktop v1.4.1"
+    override val updateChecking = "Buscando actualizaciones..."
+    override val updateAvailableTitle = "Actualización disponible"
+    override val updateLater = "Más tarde"
+    override val updateInstallNow = "Actualizar ahora"
+    override val updateDownloading = "Descargando actualización..."
+    override val updateInstall = "Instalar actualización"
+    override val updatePreservedNote = "Actualización in-place: favoritos, historial y ajustes se conservan."
+    override val updateWhatsNew = "Novedades"
+    override val updateErrorTitle = "No se pudieron buscar actualizaciones"
+    override val updateRetry = "Reintentar"
 
     override val onboarding1Title = "Bienvenido a StreamForge"
     override val onboarding1Desc = "Tu cine de escritorio: rápido, limpio y diseñado para destacar el contenido."
@@ -535,7 +577,17 @@ object DesktopFrenchStrings : DesktopStrings {
     override val clearHistory = "Effacer l'historique"
     override val clearHistoryConfirm = "Voulez-vous vraiment effacer tout l'historique ?"
     override val historyCleared = "Historique effacé."
-    override val versionLabel = "StreamForge Desktop v1.4.0"
+    override val versionLabel = "StreamForge Desktop v1.4.1"
+    override val updateChecking = "Recherche de mises à jour..."
+    override val updateAvailableTitle = "Mise à jour disponible"
+    override val updateLater = "Plus tard"
+    override val updateInstallNow = "Mettre à jour"
+    override val updateDownloading = "Téléchargement de la mise à jour..."
+    override val updateInstall = "Installer la mise à jour"
+    override val updatePreservedNote = "Mise à jour in-place : favoris, historique et réglages sont conservés."
+    override val updateWhatsNew = "Nouveautés"
+    override val updateErrorTitle = "Impossible de vérifier les mises à jour"
+    override val updateRetry = "Réessayer"
 
     override val onboarding1Title = "Bienvenue sur StreamForge"
     override val onboarding1Desc = "Votre cinéma desktop : rapide, élégant et pensé pour le contenu."

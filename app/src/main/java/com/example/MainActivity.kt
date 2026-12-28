@@ -31,9 +31,6 @@ class MainActivity : ComponentActivity() {
         // Inizializza Sentry per le statistiche e il monitoraggio dei crash
         com.aistudio.streamforge.SentryManager.init(this, BuildConfig.SENTRY_DSN)
         
-        // Inizializza Scraper con la API Key di TMDB
-        com.example.data.network.Scraper.tmdbApiKey = BuildConfig.TMDB_API_KEY
-
         // Inizializza il Cast SDK (Default Media Receiver) e ascolta le sessioni TV
         com.example.cast.CastManager.init(applicationContext)
         

@@ -857,6 +857,15 @@ private fun TvSettingsScreen(viewModel: MainViewModel) {
    ========================================================================================== */
 @OptIn(UnstableApi::class)
 @Composable
+private fun formatTvTime(ms: Long): String {
+    val total = (ms / 1000L).coerceAtLeast(0L)
+    val h = total / 3600
+    val m = (total % 3600) / 60
+    val sec = total % 60
+    return if (h > 0) String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, sec)
+    else String.format(java.util.Locale.US, "%02d:%02d", m, sec)
+}
+
 private fun TvPlayerScreen(viewModel: MainViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
     val streamUrl by viewModel.activeStreamUrl.collectAsStateWithLifecycle()
@@ -871,11 +880,21 @@ private fun TvPlayerScreen(viewModel: MainViewModel, onBack: () -> Unit) {
     val seasons by viewModel.seasons.collectAsStateWithLifecycle()
     val selectedSeasonNumber by viewModel.selectedSeasonNumber.collectAsStateWithLifecycle()
     val playerRecommendations by viewModel.playerRecommendations.collectAsStateWithLifecycle()
+    val isFavorite by viewModel.isCurrentMediaFavorite.collectAsStateWithLifecycle()
     val episodeProgressList by viewModel.episodeProgressList.collectAsStateWithLifecycle()
 
     var showControls by remember { mutableStateOf(true) }
     var isZoomed by remember { mutableStateOf(false) }
     var showSheet by remember { mutableStateOf(false) }
+    var playerPosition by remember { mutableStateOf(0L) }
+    var playerDuration by remember { mutableStateOf(0L) }
+    var playerIsPlaying by remember { mutableStateOf(false) }
+    var recsTimedOut by remember(activeItem?.id) { mutableStateOf(false) }
+    LaunchedEffect(activeItem?.id) {
+        recsTimedOut = false
+        delay(6000)
+        recsTimedOut = true
+    }
 
     val exoPlayer = remember {
         val dataSourceFactory = DefaultHttpDataSource.Factory()
@@ -916,10 +935,16 @@ private fun TvPlayerScreen(viewModel: MainViewModel, onBack: () -> Unit) {
     }
 
     LaunchedEffect(exoPlayer) {
+        var lastSave = 0L
         while (true) {
-            delay(5000)
-            if (exoPlayer.isPlaying && exoPlayer.currentPosition > 0 && exoPlayer.duration > 0) {
-                viewModel.updatePlaybackPosition(exoPlayer.currentPosition, exoPlayer.duration)
+            delay(400)
+            playerPosition = exoPlayer.currentPosition.coerceAtLeast(0L)
+            playerDuration = exoPlayer.duration.takeIf { it > 0L } ?: 0L
+            playerIsPlaying = exoPlayer.isPlaying
+            val now = System.currentTimeMillis()
+            if (playerIsPlaying && playerPosition > 0 && playerDuration > 0 && now - lastSave >= 5000L) {
+                lastSave = now
+                viewModel.updatePlaybackPosition(playerPosition, playerDuration)
             }
         }
     }
@@ -967,6 +992,7 @@ private fun TvPlayerScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                     when (ev.nativeKeyEvent.keyCode) {
                         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
                             if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            playerIsPlaying = exoPlayer.isPlaying
                             true
                         }
                         KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> {
@@ -1001,37 +1027,108 @@ private fun TvPlayerScreen(viewModel: MainViewModel, onBack: () -> Unit) {
             visible = showControls,
             enter = fadeIn(),
             exit = fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, DarkBackground.copy(alpha = 0.92f))))
-                    .padding(horizontal = 40.dp, vertical = 24.dp),
+                    .background(Brush.verticalGradient(listOf(DarkBackground.copy(alpha = 0.92f), Color.Transparent)))
+                    .padding(horizontal = 40.dp, vertical = 22.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 TvPillButton(s.back, Icons.AutoMirrored.Filled.ArrowBack, primary = false, onClick = onBack)
-                TvPillButton(if (exoPlayer.isPlaying) "Pausa" else "Play", Icons.Default.PlayArrow, primary = true) {
-                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                }
-                if (hasNext) {
-                    TvPillButton(s.player_next, Icons.Default.SkipNext, primary = false) { viewModel.playNextEpisode() }
-                }
+                Text(
+                    activeItem?.name.orEmpty(),
+                    color = SoftWhite,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                TvPillButton(
+                    if (isFavorite) s.details_remove_favorite else s.details_add_favorite,
+                    if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                    primary = isFavorite
+                ) { viewModel.toggleFavorite() }
                 TvPillButton(
                     if (activeItem?.isMovie == true) s.recommended_for_you else s.details_episodes,
                     Icons.Default.PlaylistPlay,
-                    primary = false
+                    primary = showSheet
                 ) { showSheet = true }
-                TvPillButton(if (isZoomed) "Fill" else "Fit", Icons.Default.ZoomOutMap, primary = false) { isZoomed = !isZoomed }
-                if (provider == "StreamingCommunity") {
-                    val nextLang = if ((activeItem?.providerLanguage ?: "it") == "it") "en" else "it"
-                    TvPillButton((activeItem?.providerLanguage ?: "it").uppercase(), Icons.Default.Language, primary = false) {
-                        viewModel.switchPlaybackLanguage(nextLang, exoPlayer.currentPosition)
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showControls,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, DarkBackground.copy(alpha = 0.94f))))
+                    .padding(horizontal = 40.dp, vertical = 22.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(formatTvTime(playerPosition), color = SoftWhite, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    val fraction = if (playerDuration > 0L) (playerPosition.toFloat() / playerDuration.toFloat()).coerceIn(0f, 1f) else 0f
+                    LinearProgressIndicator(
+                        progress = { fraction },
+                        modifier = Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(99.dp)),
+                        color = ForgeOrange,
+                        trackColor = Color.White.copy(alpha = 0.22f)
+                    )
+                    Text(formatTvTime(playerDuration), color = SteelGrey, fontSize = 14.sp)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TvPillButton(if (playerIsPlaying) "Pausa" else "Play", if (playerIsPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, primary = true) {
+                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        playerIsPlaying = exoPlayer.isPlaying
+                    }
+                    TvPillButton("-10s", Icons.Default.Replay10, primary = false) {
+                        exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
+                    }
+                    TvPillButton("+10s", Icons.Default.Forward10, primary = false) {
+                        val target = exoPlayer.currentPosition + 10_000L
+                        exoPlayer.seekTo(if (exoPlayer.duration > 0) target.coerceAtMost(exoPlayer.duration) else target)
+                    }
+                    if (hasNext) {
+                        TvPillButton(s.player_next, Icons.Default.SkipNext, primary = false) { viewModel.playNextEpisode() }
+                    }
+                    TvPillButton(
+                        if (subLang == "off") s.player_subtitles_off else s.player_subtitles,
+                        Icons.Default.Subtitles,
+                        primary = subLang != "off"
+                    ) { viewModel.setSubtitleLanguage(if (subLang == "off") "it" else "off") }
+                    if (provider == "StreamingCommunity") {
+                        val nextLang = if ((activeItem?.providerLanguage ?: "it") == "it") "en" else "it"
+                        TvPillButton((activeItem?.providerLanguage ?: "it").uppercase(), Icons.Default.Language, primary = false) {
+                            viewModel.switchPlaybackLanguage(nextLang, exoPlayer.currentPosition)
+                        }
+                    }
+                    TvPillButton(if (isZoomed) "Fill" else "Fit", Icons.Default.ZoomOutMap, primary = isZoomed) { isZoomed = !isZoomed }
+                    TvPillButton(s.player_share_link, Icons.Default.ContentCopy, primary = false) {
+                        streamUrl?.let { url ->
+                            runCatching {
+                                val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("StreamForge", url))
+                                android.widget.Toast.makeText(context, s.player_share_link, android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        }
                     }
                 }
-                Spacer(Modifier.weight(1f))
-                Text(activeItem?.name.orEmpty(), color = SoftWhite, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
 
@@ -1081,7 +1178,8 @@ private fun TvPlayerScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                 if (activeItem?.isMovie == true) {
                     if (playerRecommendations.isEmpty()) {
                         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = ForgeOrange)
+                            if (!recsTimedOut) CircularProgressIndicator(color = ForgeOrange)
+                            else Text(s.search_no_results, color = SteelGrey, fontSize = 16.sp)
                         }
                     } else {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {

@@ -31,7 +31,6 @@
   function defaultState() {
     return {
       lang: "it",
-      tmdbKey: "",
       serverUrl: "",
       favorites: [],
       continueWatching: [],
@@ -139,7 +138,7 @@
   }
 
   function loadHome() {
-    var cfg = { lang: state.lang, tmdbKey: state.tmdbKey, serverUrl: state.serverUrl };
+    var cfg = { lang: state.lang, serverUrl: state.serverUrl };
     var mainPromise = Promise.all([
       window.SF_API.getTrending(cfg, "movie").catch(function () { return []; }),
       window.SF_API.getTrending(cfg, "tv").catch(function () { return []; }),
@@ -166,7 +165,7 @@
   }
 
   function openDetails(item) {
-    var cfg = { lang: state.lang, tmdbKey: state.tmdbKey, serverUrl: state.serverUrl };
+    var cfg = { lang: state.lang, serverUrl: state.serverUrl };
     runtime.selectedItem = item;
     runtime.screen = "details";
     render();
@@ -187,13 +186,14 @@
     runtime.playerSeason = seasonNum != null ? seasonNum : null;
     runtime.playerEpisode = epNum != null ? epNum : null;
     runtime.playerZoomed = false;
+    runtime.playerSubsOn = false;
     runtime.overlayVisible = true;
     runtime.playerSheetOpen = false;
     runtime.playerRecs = [];
     runtime.playerRecsLoading = false;
     if (item && (item.type === "movie" || item.type === "film")) {
       runtime.playerRecsLoading = true;
-      var cfg = { lang: state.lang, tmdbKey: state.tmdbKey, serverUrl: state.serverUrl };
+      var cfg = { lang: state.lang, serverUrl: state.serverUrl };
       var seeds = [item].concat(profileSeeds());
       window.SF_API.getRecommendations(cfg, seeds, 18).then(function (recs) {
         runtime.playerRecs = (recs || []).filter(function (x) {
@@ -379,8 +379,6 @@
       '<div class="settings-card"><h3>' + esc(s.sourcesSection) + '</h3>' +
       '<label>' + esc(s.serverLabel) + '</label>' +
       '<input id="cfg-server" class="input focusable" type="text" placeholder="http://192.168.1.100:8000" value="' + esc(state.serverUrl) + '">' +
-      '<label>' + esc(s.tmdbLabel) + '</label>' +
-      '<input id="cfg-tmdb" class="input focusable" type="text" placeholder="TMDB v3 API Key" value="' + esc(state.tmdbKey) + '">' +
       '<div class="btn-row" style="margin-top:24px">' +
       '<button id="cfg-save" class="btn btn-primary focusable">' + esc(s.save) + '</button>' +
       '<button class="btn focusable" data-action="direct-play">▶ ' + esc(s.directPlayLabel) + '</button>' +
@@ -492,19 +490,25 @@
         '<button id="pl-sheet-close" class="btn focusable">' + esc(s.close) + '</button></div>' +
         '<div class="player-sheet-body">' + body + '</div></div>';
     }
+    var fav = !!(item && isFav(item.id));
     return '<div class="player-root">' +
       '<video id="sf-video" class="player-video ' + (runtime.playerZoomed ? "zoomed" : "") + '" src="' + esc(runtime.playerUrl) + '" autoplay playsinline></video>' +
       '<div id="player-overlay" class="player-overlay ' + (runtime.overlayVisible ? "" : "hidden") + '">' +
-      '<div class="player-seek"><div id="player-seek-fill" class="player-seek-fill" style="width:0%"></div></div>' +
-      '<div class="player-controls">' +
+      '<div class="player-top">' +
       '<button class="btn focusable" data-action="back">← ' + esc(s.back) + '</button>' +
+      '<span class="player-title">' + esc(runtime.playerTitle) + '</span>' +
+      '<button id="pl-fav" class="btn focusable' + (fav ? ' btn-primary' : '') + '" title="' + esc(s.favorites) + '">' + (fav ? '★' : '☆') + '</button>' +
+      '<button id="pl-copy" class="btn focusable" title="' + esc(s.copyLink) + '">⧉</button>' +
+      '</div>' +
+      '<div id="player-seek" class="player-seek"><div id="player-seek-fill" class="player-seek-fill" style="width:0%"></div></div>' +
+      '<div class="player-controls">' +
       '<button id="pl-toggle" class="btn btn-primary focusable">❚❚</button>' +
       '<button id="pl-rw" class="btn focusable">↺ -10s</button>' +
       '<button id="pl-ff" class="btn focusable">↻ +10s</button>' +
-      '<button id="pl-sheet" class="btn focusable">☰ ' + esc(sheetLabel) + '</button>' +
+      '<button id="pl-subs" class="btn focusable' + (runtime.playerSubsOn ? ' btn-primary' : '') + '">CC</button>' +
       '<button id="pl-zoom" class="btn focusable">' + esc(runtime.playerZoomed ? s.zoomFill : s.zoomFit) + '</button>' +
+      '<button id="pl-sheet" class="btn focusable">☰ ' + esc(sheetLabel) + '</button>' +
       '<span id="pl-time" class="player-time">00:00 / 00:00</span>' +
-      '<span class="player-title">' + esc(runtime.playerTitle) + '</span>' +
       '</div></div>' + sheetHtml + '</div>';
   }
 
@@ -651,6 +655,64 @@
       runtime.playerZoomed = !runtime.playerZoomed;
       v.classList.toggle("zoomed", runtime.playerZoomed);
       this.textContent = runtime.playerZoomed ? t().zoomFill : t().zoomFit;
+      this.classList.toggle("btn-primary", runtime.playerZoomed);
+      scheduleHideOverlay();
+    };
+    var favBtn = document.getElementById("pl-fav");
+    if (favBtn) favBtn.onclick = function () {
+      var it = runtime.playerItem;
+      if (!it) return;
+      if (isFav(it.id)) {
+        state.favorites = state.favorites.filter(function (f) { return String(f.id) !== String(it.id); });
+      } else {
+        state.favorites.unshift(it);
+      }
+      saveState();
+      var active = isFav(it.id);
+      this.textContent = active ? "★" : "☆";
+      this.classList.toggle("btn-primary", active);
+      showToast(active ? t().addFavorite : t().removeFavorite);
+      scheduleHideOverlay();
+    };
+    var copyBtn = document.getElementById("pl-copy");
+    if (copyBtn) copyBtn.onclick = function () {
+      var text = runtime.playerUrl || "";
+      function fallbackCopy() {
+        try {
+          var ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          ta.remove();
+        } catch (e) {}
+      }
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(fallbackCopy);
+        else fallbackCopy();
+      } catch (e) { fallbackCopy(); }
+      showToast(t().copyLink);
+      scheduleHideOverlay();
+    };
+    var subsBtn = document.getElementById("pl-subs");
+    if (subsBtn) subsBtn.onclick = function () {
+      runtime.playerSubsOn = !runtime.playerSubsOn;
+      try {
+        var tracks = v.textTracks || [];
+        for (var i = 0; i < tracks.length; i++) tracks[i].mode = runtime.playerSubsOn ? "showing" : "disabled";
+      } catch (e) {}
+      this.classList.toggle("btn-primary", runtime.playerSubsOn);
+      scheduleHideOverlay();
+    };
+    var seek = document.getElementById("player-seek");
+    if (seek) seek.onclick = function (ev) {
+      var rect = seek.getBoundingClientRect();
+      if (rect.width > 0 && v.duration > 0) {
+        var ratio = Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width));
+        v.currentTime = ratio * v.duration;
+      }
       scheduleHideOverlay();
     };
     var sheetBtn = document.getElementById("pl-sheet");
@@ -768,7 +830,6 @@
     if (saveBtn) {
       saveBtn.onclick = function () {
         state.serverUrl = document.getElementById("cfg-server").value.trim();
-        state.tmdbKey = document.getElementById("cfg-tmdb").value.trim();
         saveState();
         showToast(t().saved);
         loadHome();
@@ -799,7 +860,7 @@
     runtime.searchQuery = cleaned;
     state.recentSearches = [cleaned].concat(state.recentSearches.filter(function (x) { return x.toLowerCase() !== cleaned.toLowerCase(); })).slice(0, 8);
     saveState();
-    var cfg = { lang: state.lang, tmdbKey: state.tmdbKey, serverUrl: state.serverUrl };
+    var cfg = { lang: state.lang, serverUrl: state.serverUrl };
     window.SF_API.search(cfg, cleaned).then(function (list) {
       runtime.searchResults = list;
       render();

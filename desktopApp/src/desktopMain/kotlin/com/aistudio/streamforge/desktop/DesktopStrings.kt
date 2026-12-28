@@ -78,6 +78,7 @@ interface DesktopStrings {
     val audioPrefix: String
     val subPrefix: String
     val nextEpisode: String
+    val pause: String
     val shortcutsHint: String
     val mpvFailed: String
     val retryMpv: String
@@ -88,10 +89,6 @@ interface DesktopStrings {
     val appLanguageTitle: String
     val audioLanguageTitle: String
     val subtitleLanguageTitle: String
-    val tmdbKeyTitle: String
-    val tmdbKeyHint: String
-    val saveKey: String
-    val keySaved: String
     val updatesSection: String
     val updateDesc: String
     val updateNow: String
@@ -154,7 +151,7 @@ object DesktopItalianStrings : DesktopStrings {
     override val trendingMovies = "Film del momento"
     override val actionMovies = "Azione"
     override val comedyMovies = "Commedia"
-    override val homeLoadError = "Impossibile caricare la Home. Verifica connessione o chiave TMDB."
+    override val homeLoadError = "Impossibile caricare la Home. Verifica la connessione a Internet."
 
     override val resumeLabel = "Riprendi visione"
     override val remainingPrefix = "Mancano"
@@ -200,19 +197,16 @@ object DesktopItalianStrings : DesktopStrings {
     override val audioPrefix = "Audio"
     override val subPrefix = "Sub"
     override val nextEpisode = "Prossimo"
+    override val pause = "Pausa"
     override val shortcutsHint = "Spazio: Play/Pausa · ←/→: ±10s · ↑/↓: Volume · F: Schermo intero · Z: Zoom · M: Muto"
-    override val mpvFailed = "MPV non è riuscito ad avviarsi"
-    override val retryMpv = "Riprova MPV"
+    override val mpvFailed = "Il player non è riuscito ad avviarsi"
+    override val retryMpv = "Riprova player"
 
     override val settingsTitle = "Impostazioni"
     override val languageSection = "Lingua e contenuti"
     override val appLanguageTitle = "Lingua app (titoli e trame)"
     override val audioLanguageTitle = "Lingua audio predefinita (StreamingCommunity)"
     override val subtitleLanguageTitle = "Sottotitoli predefiniti"
-    override val tmdbKeyTitle = "Chiave API TMDB (opzionale)"
-    override val tmdbKeyHint = "Inserisci una chiave TMDB personale"
-    override val saveKey = "Salva chiave"
-    override val keySaved = "Chiave TMDB salvata!"
     override val updatesSection = "Provider e domini"
     override val updateDesc = "Aggiorna i domini dei siti e le impostazioni API quando un provider non risponde."
     override val updateNow = "Aggiorna domini ora"
@@ -223,7 +217,7 @@ object DesktopItalianStrings : DesktopStrings {
     override val clearHistory = "Cancella cronologia"
     override val clearHistoryConfirm = "Sei sicuro di voler cancellare tutta la cronologia e i consigli personalizzati?"
     override val historyCleared = "Cronologia cancellata."
-    override val versionLabel = "StreamForge Desktop v1.4.3"
+    override val versionLabel = "StreamForge Desktop v1.4.4"
     override val updateChecking = "Controllo aggiornamenti..."
     override val updateAvailableTitle = "Aggiornamento disponibile"
     override val updateLater = "Più tardi"
@@ -272,7 +266,7 @@ object DesktopEnglishStrings : DesktopStrings {
     override val trendingMovies = "Trending Movies"
     override val actionMovies = "Action"
     override val comedyMovies = "Comedy"
-    override val homeLoadError = "Could not load Home. Check your connection or TMDB key."
+    override val homeLoadError = "Could not load Home. Check your internet connection."
 
     override val resumeLabel = "Resume watching"
     override val remainingPrefix = "Left:"
@@ -318,19 +312,16 @@ object DesktopEnglishStrings : DesktopStrings {
     override val audioPrefix = "Audio"
     override val subPrefix = "Sub"
     override val nextEpisode = "Next"
+    override val pause = "Pause"
     override val shortcutsHint = "Space: Play/Pause · ←/→: ±10s · ↑/↓: Volume · F: Fullscreen · Z: Zoom · M: Mute"
-    override val mpvFailed = "MPV failed to start"
-    override val retryMpv = "Retry MPV"
+    override val mpvFailed = "The player failed to start"
+    override val retryMpv = "Retry player"
 
     override val settingsTitle = "Settings"
     override val languageSection = "Language & content"
     override val appLanguageTitle = "App language (titles & plots)"
     override val audioLanguageTitle = "Default audio language (StreamingCommunity)"
     override val subtitleLanguageTitle = "Default subtitles"
-    override val tmdbKeyTitle = "TMDB API Key (optional)"
-    override val tmdbKeyHint = "Enter a personal TMDB API key"
-    override val saveKey = "Save key"
-    override val keySaved = "TMDB key saved!"
     override val updatesSection = "Providers & domains"
     override val updateDesc = "Refresh site domains and API settings if a provider stops responding."
     override val updateNow = "Update domains now"
@@ -341,7 +332,7 @@ object DesktopEnglishStrings : DesktopStrings {
     override val clearHistory = "Clear history"
     override val clearHistoryConfirm = "Are you sure you want to clear your entire watch history and recommendations?"
     override val historyCleared = "History cleared."
-    override val versionLabel = "StreamForge Desktop v1.4.3"
+    override val versionLabel = "StreamForge Desktop v1.4.4"
     override val updateChecking = "Checking for updates..."
     override val updateAvailableTitle = "Update available"
     override val updateLater = "Later"
@@ -390,7 +381,7 @@ object DesktopSpanishStrings : DesktopStrings {
     override val trendingMovies = "Películas del momento"
     override val actionMovies = "Acción"
     override val comedyMovies = "Comedia"
-    override val homeLoadError = "No se pudo cargar Inicio. Comprueba tu conexión o clave TMDB."
+    override val homeLoadError = "No se pudo cargar Inicio. Comprueba tu conexión a Internet."
 
     override val resumeLabel = "Reanudar"
     override val remainingPrefix = "Quedan"
@@ -436,19 +427,16 @@ object DesktopSpanishStrings : DesktopStrings {
     override val audioPrefix = "Audio"
     override val subPrefix = "Sub"
     override val nextEpisode = "Siguiente"
+    override val pause = "Pausa"
     override val shortcutsHint = "Espacio: Play/Pausa · ←/→: ±10s · ↑/↓: Volumen · F: Pantalla completa · Z: Zoom · M: Silencio"
-    override val mpvFailed = "MPV no pudo iniciarse"
-    override val retryMpv = "Reintentar MPV"
+    override val mpvFailed = "El reproductor no pudo iniciarse"
+    override val retryMpv = "Reintentar reproductor"
 
     override val settingsTitle = "Ajustes"
     override val languageSection = "Idioma y contenido"
     override val appLanguageTitle = "Idioma de la app (títulos y tramas)"
     override val audioLanguageTitle = "Idioma de audio predeterminado (StreamingCommunity)"
     override val subtitleLanguageTitle = "Subtítulos predeterminados"
-    override val tmdbKeyTitle = "Clave API TMDB (opcional)"
-    override val tmdbKeyHint = "Introduce una clave API TMDB personal"
-    override val saveKey = "Guardar clave"
-    override val keySaved = "¡Clave TMDB guardada!"
     override val updatesSection = "Proveedores y dominios"
     override val updateDesc = "Actualiza los dominios cuando un proveedor no responda."
     override val updateNow = "Actualizar dominios"
@@ -459,7 +447,7 @@ object DesktopSpanishStrings : DesktopStrings {
     override val clearHistory = "Borrar historial"
     override val clearHistoryConfirm = "¿Seguro que quieres borrar todo el historial?"
     override val historyCleared = "Historial borrado."
-    override val versionLabel = "StreamForge Desktop v1.4.3"
+    override val versionLabel = "StreamForge Desktop v1.4.4"
     override val updateChecking = "Buscando actualizaciones..."
     override val updateAvailableTitle = "Actualización disponible"
     override val updateLater = "Más tarde"
@@ -508,7 +496,7 @@ object DesktopFrenchStrings : DesktopStrings {
     override val trendingMovies = "Films du moment"
     override val actionMovies = "Action"
     override val comedyMovies = "Comédie"
-    override val homeLoadError = "Impossible de charger l'accueil. Vérifiez votre connexion ou la clé TMDB."
+    override val homeLoadError = "Impossible de charger l'accueil. Vérifiez votre connexion Internet."
 
     override val resumeLabel = "Reprendre"
     override val remainingPrefix = "Reste"
@@ -554,19 +542,16 @@ object DesktopFrenchStrings : DesktopStrings {
     override val audioPrefix = "Audio"
     override val subPrefix = "Sub"
     override val nextEpisode = "Suivant"
+    override val pause = "Pause"
     override val shortcutsHint = "Espace : Play/Pause · ←/→ : ±10s · ↑/↓ : Volume · F : Plein écran · Z : Zoom · M : Muet"
-    override val mpvFailed = "Échec du démarrage de MPV"
-    override val retryMpv = "Réessayer MPV"
+    override val mpvFailed = "Le lecteur n'a pas pu démarrer"
+    override val retryMpv = "Réessayer le lecteur"
 
     override val settingsTitle = "Paramètres"
     override val languageSection = "Langue et contenu"
     override val appLanguageTitle = "Langue de l'app (titres et synopsis)"
     override val audioLanguageTitle = "Langue audio par défaut (StreamingCommunity)"
     override val subtitleLanguageTitle = "Sous-titres par défaut"
-    override val tmdbKeyTitle = "Clé API TMDB (optionnelle)"
-    override val tmdbKeyHint = "Entrez une clé API TMDB personnelle"
-    override val saveKey = "Enregistrer"
-    override val keySaved = "Clé TMDB enregistrée !"
     override val updatesSection = "Fournisseurs et domaines"
     override val updateDesc = "Actualisez les domaines si un fournisseur ne répond plus."
     override val updateNow = "Mettre à jour"
@@ -577,7 +562,7 @@ object DesktopFrenchStrings : DesktopStrings {
     override val clearHistory = "Effacer l'historique"
     override val clearHistoryConfirm = "Voulez-vous vraiment effacer tout l'historique ?"
     override val historyCleared = "Historique effacé."
-    override val versionLabel = "StreamForge Desktop v1.4.3"
+    override val versionLabel = "StreamForge Desktop v1.4.4"
     override val updateChecking = "Recherche de mises à jour..."
     override val updateAvailableTitle = "Mise à jour disponible"
     override val updateLater = "Plus tard"
@@ -614,9 +599,3 @@ fun desktopStringsFor(code: String): DesktopStrings = when (code) {
     else -> DesktopItalianStrings
 }
 
-fun tmdbLocaleFor(code: String): String = when (code) {
-    "en" -> "en-US"
-    "es" -> "es-ES"
-    "fr" -> "fr-FR"
-    else -> "it-IT"
-}

@@ -308,7 +308,6 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
     var providerLanguage by remember { mutableStateOf(DesktopLibraryStore.providerLanguage()) }
     var subtitleLanguage by remember { mutableStateOf(DesktopLibraryStore.subtitleLanguage()) }
     var onboardingDone by remember { mutableStateOf(DesktopLibraryStore.isOnboardingCompleted()) }
-    var customTmdbKey by remember { mutableStateOf(DesktopLibraryStore.customTmdbKey()) }
     val strings = remember(appLanguage) { desktopStringsFor(appLanguage) }
 
     var page by remember { mutableStateOf(DesktopPage.HOME) }
@@ -345,9 +344,6 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
     var toastMessage by remember { mutableStateOf<String?>(null) }
 
     fun applyScraperSettings() {
-        val buildTmdb = System.getProperty("TMDB_API_KEY") ?: ""
-        Scraper.tmdbApiKey = customTmdbKey.ifBlank { buildTmdb }
-        Scraper.apiLanguage = tmdbLocaleFor(appLanguage)
         Scraper.defaultProviderLanguage = providerLanguage
     }
 
@@ -466,9 +462,9 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
         applyScraperSettings()
         val provider = Provider.from(entry.provider)
         var playEntry = entry
-        // TMDB home/recommendation items carry TMDB ids: resolve the real provider match
+        // Public catalog items carry an IMDb slug: resolve the real provider match
         // before extracting the stream so playback works from Home and player suggestions.
-        if (entry.item.slug == "tmdb_home_item" && provider != Provider.CINEZO) {
+        if (Scraper.isCatalogItem(entry.item) && provider != Provider.CINEZO) {
             val match = runCatching { search(provider, entry.item.name) }
                 .getOrDefault(emptyList())
                 .firstOrNull { it.isMovie == entry.item.isMovie }
@@ -505,7 +501,7 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
         }
     }
 
-    /** Opens details and enriches metadata with TMDB (overview, backdrop, rating). */
+    /** Opens details and enriches metadata from the public catalog (overview, backdrop, rating). */
     fun openDetails(provider: Provider, item: MediaItem, preferredSeason: Int? = null) = scope.launch {
         isLoadingDetails = true
         detailsError = null
@@ -519,7 +515,7 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
 
         applyScraperSettings()
         val enrichedItem = runCatching { Scraper.enrichWithTMDB(item) }.getOrDefault(item)
-        val resolvedItem = if (enrichedItem.slug == "tmdb_home_item" && provider != Provider.CINEZO) {
+        val resolvedItem = if (Scraper.isCatalogItem(enrichedItem) && provider != Provider.CINEZO) {
             val match = runCatching { search(provider, enrichedItem.name) }.getOrDefault(emptyList())
                 .firstOrNull { it.isMovie == enrichedItem.isMovie }
             match?.copy(
@@ -651,13 +647,13 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
             }
         } else {
             key(playerSession) {
-                EmbeddedLibMpvPlayer(
+                DesktopVlcPlayer(
                     url = playbackUrl!!,
                     title = playerTitle,
                     headers = playbackHeaders,
                     resumeAtMillis = currentEntry?.resumePositionMs ?: 0L,
                     onProgress = savePlaybackProgress,
-                    onUnavailable = { message -> mpvFailure = message },
+                    onUnavailable = { _ -> },
                     onBack = { page = previousPage },
                     onNext = openNextEpisode,
                     hasNext = hasNext,
@@ -689,6 +685,15 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                     selectedSeasonNumber = selectedSeason?.number,
                     recommendations = playerRecommendations,
                     isMovie = currentEntry?.item?.isMovie == true,
+                    isFavorite = currentEntry?.let { entry ->
+                        favorites.any { it.provider == entry.provider && it.item.id == entry.item.id }
+                    } == true,
+                    onToggleFavorite = {
+                        currentEntry?.let { entry ->
+                            DesktopLibraryStore.toggleFavorite(entry)
+                            favorites = DesktopLibraryStore.favorites()
+                        }
+                    },
                     onSelectSeason = { number ->
                         selectedSeason = seasons.firstOrNull { it.number == number }
                         selectedSeason?.let { season ->
@@ -876,7 +881,6 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                                 appLanguage = appLanguage,
                                 providerLanguage = providerLanguage,
                                 subtitleLanguage = subtitleLanguage,
-                                customTmdbKey = customTmdbKey,
                                 status = status,
                                 onAppLanguage = { lang ->
                                     appLanguage = lang
@@ -892,13 +896,6 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                                 onSubtitleLanguage = { lang ->
                                     subtitleLanguage = lang
                                     DesktopLibraryStore.setSubtitleLanguage(lang)
-                                },
-                                onSaveTmdbKey = { key ->
-                                    customTmdbKey = key.trim()
-                                    DesktopLibraryStore.setCustomTmdbKey(customTmdbKey)
-                                    applyScraperSettings()
-                                    showToast(strings.keySaved)
-                                    loadHomeData()
                                 },
                                 onRestartOnboarding = {
                                     DesktopLibraryStore.setOnboardingCompleted(false)
@@ -2175,18 +2172,15 @@ private fun SettingsPage(
     appLanguage: String,
     providerLanguage: String,
     subtitleLanguage: String,
-    customTmdbKey: String,
     status: String,
     onAppLanguage: (String) -> Unit,
     onProviderLanguage: (String) -> Unit,
     onSubtitleLanguage: (String) -> Unit,
-    onSaveTmdbKey: (String) -> Unit,
     onRestartOnboarding: () -> Unit,
     onResetHistory: () -> Unit,
     onRefreshDomains: () -> Unit
 ) {
     var showConfirm by remember { mutableStateOf(false) }
-    var tmdbDraft by remember(customTmdbKey) { mutableStateOf(customTmdbKey) }
 
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(24.dp),
@@ -2225,7 +2219,7 @@ private fun SettingsPage(
             }
         }
 
-        // Providers & TMDB Section
+        // Providers & domains Section
         item {
             SettingsCard(strings.updatesSection) {
                 Text(strings.updateDesc, style = MaterialTheme.typography.bodyMedium, color = DesktopColors.TextSecondary)
@@ -2237,24 +2231,6 @@ private fun SettingsPage(
                     Icon(Icons.Default.Refresh, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(strings.updateNow, fontWeight = FontWeight.Bold)
-                }
-
-                HorizontalDivider(color = DesktopColors.Border, modifier = Modifier.padding(vertical = 8.dp))
-                Text(strings.tmdbKeyTitle, style = MaterialTheme.typography.bodyMedium, color = DesktopColors.TextBody)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = tmdbDraft,
-                        onValueChange = { tmdbDraft = it },
-                        placeholder = { Text(strings.tmdbKeyHint, color = DesktopColors.TextSecondary) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Button(
-                        onClick = { onSaveTmdbKey(tmdbDraft) },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.height(54.dp)
-                    ) { Text(strings.saveKey) }
                 }
             }
         }
@@ -2357,7 +2333,7 @@ private fun formatDuration(ms: Long): String {
 }
 
 @Composable
-private fun RemotePoster(url: String?, modifier: Modifier) {
+internal fun RemotePoster(url: String?, modifier: Modifier) {
     var image by remember(url) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(url) {
         image = url?.takeIf { it.isNotBlank() && !it.endsWith("null") }?.let {

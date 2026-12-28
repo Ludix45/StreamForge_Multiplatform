@@ -2852,6 +2852,7 @@ fun PlayerScreen(
     var showPlayerSheet by remember { mutableStateOf(false) }
     var showSubtitlesMenu by remember { mutableStateOf(false) }
     var showAudioLanguageMenu by remember { mutableStateOf(false) }
+    var showMirrorOptions by remember { mutableStateOf(false) }
     var showExtraControls by remember { mutableStateOf(false) }
     // Stato per la funzione zoom/riempi (limita bordi neri)
     var isZoomed by remember { mutableStateOf(false) }
@@ -2862,6 +2863,7 @@ fun PlayerScreen(
     val tvPlaybackActive = castConnected || dlnaActive
     var lastDlnaUrl by remember { mutableStateOf<String?>(null) }
     val castNotReadyText = s.player_cast_not_ready
+    val shareLinkLabel = s.player_share_link
 
     val appLang by viewModel.appLanguage.collectAsStateWithLifecycle()
     val subLang by viewModel.subtitleLanguage.collectAsStateWithLifecycle()
@@ -3270,43 +3272,111 @@ fun PlayerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Unico pulsante mirroring: TV indipendente (link diretto), dentro la barra scorrevole
-                        IconButton(
-                            onClick = {
-                                if (currentStreamUrl.isBlank()) {
-                                    android.widget.Toast.makeText(context, castNotReadyText, android.widget.Toast.LENGTH_SHORT).show()
-                                } else {
-                                    val activity = context as? Activity
-                                    if (activity != null) {
-                                        castReloadKey++
-                                        val livePosition = runCatching { exoPlayer.currentPosition }.getOrDefault(0L)
-                                        val castPosition = if (livePosition > 0L) livePosition else resumePosition
-                                        com.example.cast.CastManager.showDeviceChooser(
-                                            activity,
-                                            com.example.cast.CastRequest(
-                                                streamUrl = currentStreamUrl,
-                                                provider = provider,
-                                                title = castTitle.ifBlank { "StreamForge" },
-                                                subtitle = castSubtitle,
-                                                positionMs = castPosition
-                                            ),
-                                            direct = true
-                                        )
-                                    } else {
-                                        android.widget.Toast.makeText(context, castNotReadyText, android.widget.Toast.LENGTH_SHORT).show()
+                        // Unico pulsante mirroring: apre il menu con tutte le funzioni (Cast, TV indipendente, link, mirroring)
+                        Box {
+                            IconButton(
+                                onClick = { showMirrorOptions = true },
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(if (tvPlaybackActive) ForgeOrange else Color.Black.copy(alpha = 0.5f))
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Cast,
+                                    contentDescription = s.player_cast_tv,
+                                    tint = if (tvPlaybackActive) Color.Black else Color.White
+                                )
+                            }
+                            androidx.compose.material3.DropdownMenu(
+                                expanded = showMirrorOptions,
+                                onDismissRequest = { showMirrorOptions = false },
+                                modifier = Modifier.background(Color(0xFF2C2C2C))
+                            ) {
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(s.player_cast_tv, color = Color.White) },
+                                    onClick = {
+                                        showMirrorOptions = false
+                                        if (currentStreamUrl.isBlank()) {
+                                            android.widget.Toast.makeText(context, castNotReadyText, android.widget.Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            val activity = context as? Activity
+                                            if (activity != null) {
+                                                castReloadKey++
+                                                val livePosition = runCatching { exoPlayer.currentPosition }.getOrDefault(0L)
+                                                val castPosition = if (livePosition > 0L) livePosition else resumePosition
+                                                com.example.cast.CastManager.showDeviceChooser(
+                                                    activity,
+                                                    com.example.cast.CastRequest(
+                                                        streamUrl = currentStreamUrl,
+                                                        provider = provider,
+                                                        title = castTitle.ifBlank { "StreamForge" },
+                                                        subtitle = castSubtitle,
+                                                        positionMs = castPosition
+                                                    )
+                                                )
+                                            } else {
+                                                android.widget.Toast.makeText(context, castNotReadyText, android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
                                     }
-                                }
-                            },
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(if (tvPlaybackActive) ForgeOrange else Color.Black.copy(alpha = 0.5f))
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Cast,
-                                contentDescription = s.player_cast_direct_tv,
-                                tint = if (tvPlaybackActive) Color.Black else Color.White
-                            )
+                                )
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(s.player_cast_direct_tv, color = Color.White) },
+                                    onClick = {
+                                        showMirrorOptions = false
+                                        if (currentStreamUrl.isBlank()) {
+                                            android.widget.Toast.makeText(context, castNotReadyText, android.widget.Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            val activity = context as? Activity
+                                            if (activity != null) {
+                                                castReloadKey++
+                                                val livePosition = runCatching { exoPlayer.currentPosition }.getOrDefault(0L)
+                                                val castPosition = if (livePosition > 0L) livePosition else resumePosition
+                                                com.example.cast.CastManager.showDeviceChooser(
+                                                    activity,
+                                                    com.example.cast.CastRequest(
+                                                        streamUrl = currentStreamUrl,
+                                                        provider = provider,
+                                                        title = castTitle.ifBlank { "StreamForge" },
+                                                        subtitle = castSubtitle,
+                                                        positionMs = castPosition
+                                                    ),
+                                                    direct = true
+                                                )
+                                            } else {
+                                                android.widget.Toast.makeText(context, castNotReadyText, android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
+                                )
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(s.player_share_link, color = Color.White) },
+                                    onClick = {
+                                        showMirrorOptions = false
+                                        if (currentStreamUrl.isBlank()) {
+                                            android.widget.Toast.makeText(context, castNotReadyText, android.widget.Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(android.content.Intent.EXTRA_SUBJECT, castTitle.ifBlank { "StreamForge" })
+                                                putExtra(android.content.Intent.EXTRA_TEXT, currentStreamUrl)
+                                            }
+                                            context.startActivity(
+                                                android.content.Intent.createChooser(shareIntent, shareLinkLabel)
+                                            )
+                                        }
+                                    }
+                                )
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(s.player_mirror_screen, color = Color.White) },
+                                    onClick = {
+                                        showMirrorOptions = false
+                                        runCatching {
+                                            context.startActivity(android.content.Intent("android.settings.CAST_SETTINGS"))
+                                        }
+                                    }
+                                )
+                            }
                         }
 
                         // Pulsante Preferiti

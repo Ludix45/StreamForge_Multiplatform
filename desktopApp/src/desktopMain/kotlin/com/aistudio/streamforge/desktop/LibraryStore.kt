@@ -44,7 +44,6 @@ object DesktopLibraryStore {
     private const val PROVIDER_LANGUAGE = "provider_language"
     private const val SUBTITLE_LANGUAGE = "subtitle_language"
     private const val ONBOARDING_DONE = "onboarding_completed"
-    private const val CUSTOM_TMDB_KEY = "custom_tmdb_key"
     private const val EPISODE_PROGRESS = "episode_progress"
 
     fun favorites(): List<LibraryEntry> = read(FAVORITES)
@@ -177,9 +176,6 @@ object DesktopLibraryStore {
 
     fun isOnboardingCompleted(): Boolean = preferences.getBoolean(ONBOARDING_DONE, false)
     fun setOnboardingCompleted(done: Boolean) = preferences.putBoolean(ONBOARDING_DONE, done)
-
-    fun customTmdbKey(): String = preferences.get(CUSTOM_TMDB_KEY, "")
-    fun setCustomTmdbKey(key: String) = preferences.put(CUSTOM_TMDB_KEY, key.trim())
 
     // Recent searches (Smarter Search)
     fun recentSearches(): List<String> = runCatching {

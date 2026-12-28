@@ -54,16 +54,16 @@ android {
   productFlavors {
     create("mobile") {
       dimension = "device"
-      versionCode = 10
-      versionName = "1.4.4"
+      versionCode = 11
+      versionName = "1.4.5"
       buildConfigField("String", "UPDATE_TAG_PREFIX", "\"android-v\"")
       buildConfigField("String", "UPDATE_ASSET_KIND", "\"mobile\"")
     }
     create("tv") {
       dimension = "device"
       applicationIdSuffix = ".tv"
-      versionCode = 4
-      versionName = "1.0.3"
+      versionCode = 5
+      versionName = "1.0.4"
       resValue("string", "app_name", "StreamForge TV")
       buildConfigField("String", "UPDATE_TAG_PREFIX", "\"tv-v\"")
       buildConfigField("String", "UPDATE_ASSET_KIND", "\"tv\"")
@@ -105,14 +105,12 @@ android {
     resValues = true
   }
   
-  // Expose TMDB_API_KEY and SENTRY_DSN to Scraper and MainActivity
+  // Expose SENTRY_DSN to MainActivity
   buildTypes {
     getByName("debug") {
-      buildConfigField("String", "TMDB_API_KEY", javaStringLiteral(readEnvValue(project, "TMDB_API_KEY")))
       buildConfigField("String", "SENTRY_DSN", javaStringLiteral(readEnvValue(project, "SENTRY_DSN")))
     }
     getByName("release") {
-      buildConfigField("String", "TMDB_API_KEY", javaStringLiteral(readEnvValue(project, "TMDB_API_KEY")))
       buildConfigField("String", "SENTRY_DSN", javaStringLiteral(readEnvValue(project, "SENTRY_DSN")))
 
       isCrunchPngs = false

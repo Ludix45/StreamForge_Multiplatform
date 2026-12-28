@@ -483,6 +483,8 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                 )
             }
         }
+        // Applica il punto di ripresa salvato (per episodio o film); i contenuti già finiti ripartono da zero.
+        playEntry = playEntry.copy(resumePositionMs = DesktopLibraryStore.normalizedResumePosition(playEntry))
         val resolved = runCatching { resolve(playEntry) }.onFailure {
             showToast("${strings.playbackUnavailable}: ${it.message}")
         }.getOrNull()
@@ -582,11 +584,13 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
     // Embedded MPV Player
     var mpvFailure by remember(playbackUrl) { mutableStateOf<String?>(null) }
     var playerSession by remember(playbackUrl) { mutableStateOf(0) }
+    var episodeProgressTick by remember { mutableStateOf(0) }
     val savePlaybackProgress: (Long, Long) -> Unit = { position, duration ->
         currentEntry?.let { entry ->
             DesktopLibraryStore.saveProgress(entry.copy(resumePositionMs = position, durationMs = duration))
         }
         continued = DesktopLibraryStore.continueWatching()
+        episodeProgressTick++
     }
     val openNextEpisode: () -> Unit = {
         val entry = currentEntry
@@ -602,6 +606,15 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
         val hasNext = currentEntry?.episode?.let { now -> episodes.any { it.number > now.number } } == true
         val playbackHeaders = currentEntry?.let { playbackHeadersFor(Provider.from(it.provider)) }.orEmpty()
         val isScProvider = currentEntry?.provider == Provider.STREAMING_COMMUNITY.label
+        // Ricalcola i progressi per stagione quando il player salva una nuova posizione.
+        val sheetEpisodeProgress = currentEntry?.let { entry ->
+            episodeProgressTick
+            DesktopLibraryStore.episodeProgressForSeason(
+                entry.provider,
+                entry.item.id,
+                selectedSeason?.number ?: entry.seasonNumber
+            )
+        }.orEmpty()
 
         if (mpvFailure != null) {
             Column(
@@ -672,6 +685,7 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                     strings = strings,
                     episodes = episodes,
                     seasons = seasons,
+                    episodeProgress = sheetEpisodeProgress,
                     selectedSeasonNumber = selectedSeason?.number,
                     recommendations = playerRecommendations,
                     isMovie = currentEntry?.item?.isMovie == true,
@@ -793,8 +807,7 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                                         lastWatched?.let { play(it) }
                                     },
                                     onPlayEpisode = { episode ->
-                                        val resume = if (lastWatched?.episode?.id == episode.id) lastWatched.resumePositionMs else 0L
-                                        play(LibraryEntry(selectedItemProvider.label, item, selectedSeason?.number, episode, resumePositionMs = resume))
+                                        play(LibraryEntry(selectedItemProvider.label, item, selectedSeason?.number, episode))
                                     },
                                     onCopy = { entry ->
                                         scope.launch {
@@ -1972,9 +1985,12 @@ private fun DetailsPage(
         if (selectedSeason != null) {
             items(episodes, key = { it.id }) { episode ->
                 val isLastWatchedEp = lastWatched?.episode?.id == episode.id
-                val progress = if (isLastWatchedEp && lastWatched != null && lastWatched.durationMs > 0) {
-                    (lastWatched.resumePositionMs.toFloat() / lastWatched.durationMs.toFloat()).coerceIn(0f, 1f)
-                } else 0f
+                val savedProgress = DesktopLibraryStore.episodeProgress(provider.label, item.id, selectedSeason.number, episode.id)
+                val legacyProgress = if (isLastWatchedEp && lastWatched != null && lastWatched.durationMs > 0) {
+                    EpisodeProgressInfo(lastWatched.resumePositionMs, lastWatched.durationMs)
+                } else null
+                val episodeProgress = savedProgress ?: legacyProgress
+                val progress = episodeProgress?.fraction ?: 0f
 
                 Surface(
                     modifier = Modifier.fillMaxWidth().clickable { onPlayEpisode(episode) },
@@ -1996,12 +2012,18 @@ private fun DetailsPage(
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(episode.name, color = DesktopColors.TextPrimary, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                                if (isLastWatchedEp && lastWatched != null && lastWatched.durationMs > lastWatched.resumePositionMs) {
-                                    Text(
-                                        "${strings.remainingPrefix} ${formatDuration(lastWatched.durationMs - lastWatched.resumePositionMs)}",
-                                        color = DesktopColors.Accent,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
+                                if (episodeProgress != null && episodeProgress.durationMs > 0L && episodeProgress.positionMs > 0L) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            if (episodeProgress.isCompleted) "${strings.episodes} · 100%"
+                                            else "${(episodeProgress.fraction * 100).toInt()}% · ${strings.remainingPrefix} ${formatDuration((episodeProgress.durationMs - episodeProgress.positionMs).coerceAtLeast(0L))}",
+                                            color = DesktopColors.Accent,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                        if (episodeProgress.isCompleted) {
+                                            Icon(Icons.Default.CheckCircle, null, tint = DesktopColors.Accent, modifier = Modifier.size(14.dp))
+                                        }
+                                    }
                                 }
                             }
                             IconButton(onClick = { onCopy(LibraryEntry(provider.label, item, selectedSeason.number, episode)) }) {

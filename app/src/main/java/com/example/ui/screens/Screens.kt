@@ -2223,6 +2223,7 @@ fun DetailScreen(
     val isLoading by viewModel.isLoadingDetails.collectAsStateWithLifecycle()
     val detailsError by viewModel.detailsError.collectAsStateWithLifecycle()
     val continueWatchingList by viewModel.continueWatchingList.collectAsStateWithLifecycle()
+    val episodeProgressList by viewModel.episodeProgressList.collectAsStateWithLifecycle()
 
     val isExtracting by viewModel.isExtractingStream.collectAsStateWithLifecycle()
     val streamError by viewModel.streamError.collectAsStateWithLifecycle()
@@ -2679,13 +2680,28 @@ fun DetailScreen(
                         }
                     } else {
                         items(episodes) { episode ->
-                            val progressEntry =
-                                continueWatchingList.find { it.mediaId == item.id && it.lastEpisodeId == episode.id }
+                            val savedProgress = episodeProgressList.find {
+                                it.provider == providerName && it.mediaId == item.id &&
+                                    it.seasonNumber == (selectedSeason ?: 1) &&
+                                    (it.episodeId == episode.id || it.episodeNumber == episode.number)
+                            }
+                            val legacyProgress = continueWatchingList.find {
+                                it.mediaId == item.id && it.lastEpisodeId == episode.id &&
+                                    (it.lastSeasonNumber == null || it.lastSeasonNumber == (selectedSeason ?: 1))
+                            }
+                            val progressValue = when {
+                                savedProgress != null && savedProgress.durationMillis > 0L -> savedProgress.fraction
+                                legacyProgress != null && legacyProgress.durationMillis != null && legacyProgress.durationMillis > 0 ->
+                                    legacyProgress.lastPositionMillis!!.toFloat() / legacyProgress.durationMillis.toFloat()
+                                else -> null
+                            }
+                            val progressCompleted = savedProgress?.isCompleted == true ||
+                                (legacyProgress != null && legacyProgress.durationMillis != null && legacyProgress.durationMillis > 0 &&
+                                    progressValue != null && progressValue >= 0.95f)
                             EpisodeRow(
                                 episode = episode,
-                                progress = if (progressEntry != null && progressEntry.durationMillis != null && progressEntry.durationMillis > 0) {
-                                    progressEntry.lastPositionMillis!!.toFloat() / progressEntry.durationMillis.toFloat()
-                                } else null,
+                                progress = progressValue,
+                                completed = progressCompleted,
                                 onClick = {
                                     viewModel.playEpisode(item, selectedSeason ?: 1, episode)
                                 },
@@ -2712,6 +2728,7 @@ fun DetailScreen(
 fun EpisodeRow(
     episode: Episode,
     progress: Float? = null,
+    completed: Boolean = false,
     onClick: () -> Unit,
     onCopyClick: () -> Unit = {},
     enabled: Boolean
@@ -2763,9 +2780,18 @@ fun EpisodeRow(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (completed) {
+                        Icon(
+                            Icons.Default.CheckCircle,
+                            contentDescription = "Visto",
+                            tint = ForgeOrange,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
                     if (progress != null) {
                         Text(
-                            text = "${(progress * 100).toInt()}%",
+                            text = "${(progress.coerceIn(0f, 1f) * 100).toInt()}%",
                             color = ForgeOrange,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
@@ -2819,10 +2845,10 @@ fun PlayerScreen(
     val seasons by viewModel.seasons.collectAsStateWithLifecycle()
     val selectedSeasonNumber by viewModel.selectedSeasonNumber.collectAsStateWithLifecycle()
     val playerRecommendations by viewModel.playerRecommendations.collectAsStateWithLifecycle()
+    val episodeProgressList by viewModel.episodeProgressList.collectAsStateWithLifecycle()
 
     val currentStreamUrl = streamUrl ?: ""
     var isControllerVisible by remember { mutableStateOf(true) }
-    var showMirrorOptions by remember { mutableStateOf(false) }
     var showPlayerSheet by remember { mutableStateOf(false) }
     var showSubtitlesMenu by remember { mutableStateOf(false) }
     var showAudioLanguageMenu by remember { mutableStateOf(false) }
@@ -2836,7 +2862,6 @@ fun PlayerScreen(
     val tvPlaybackActive = castConnected || dlnaActive
     var lastDlnaUrl by remember { mutableStateOf<String?>(null) }
     val castNotReadyText = s.player_cast_not_ready
-    val shareLinkLabel = s.player_share_link
 
     val appLang by viewModel.appLanguage.collectAsStateWithLifecycle()
     val subLang by viewModel.subtitleLanguage.collectAsStateWithLifecycle()
@@ -2938,6 +2963,16 @@ fun PlayerScreen(
                 exoPlayer.prepare()
                 exoPlayer.seekTo(currentPos)
                 exoPlayer.play()
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                // A fine riproduzione salva la durata piena: barra completa e stato "visto".
+                if (playbackState == androidx.media3.common.Player.STATE_ENDED) {
+                    val duration = runCatching { exoPlayer.duration }.getOrDefault(0L)
+                    if (duration > 0L) {
+                        viewModel.updatePlaybackPosition(duration, duration)
+                    }
+                }
             }
         }
     }
@@ -3210,45 +3245,6 @@ fun PlayerScreen(
                     )
                 }
 
-                // Pulsante principale: TV indipendente (link diretto)
-                IconButton(
-                    onClick = {
-                        if (currentStreamUrl.isBlank()) {
-                            android.widget.Toast.makeText(context, castNotReadyText, android.widget.Toast.LENGTH_SHORT).show()
-                        } else {
-                            val activity = context as? Activity
-                            if (activity != null) {
-                                castReloadKey++
-                                val livePosition = runCatching { exoPlayer.currentPosition }.getOrDefault(0L)
-                                val castPosition = if (livePosition > 0L) livePosition else resumePosition
-                                com.example.cast.CastManager.showDeviceChooser(
-                                    activity,
-                                    com.example.cast.CastRequest(
-                                        streamUrl = currentStreamUrl,
-                                        provider = provider,
-                                        title = castTitle.ifBlank { "StreamForge" },
-                                        subtitle = castSubtitle,
-                                        positionMs = castPosition
-                                    ),
-                                    direct = true
-                                )
-                            } else {
-                                android.widget.Toast.makeText(context, castNotReadyText, android.widget.Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    },
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(if (tvPlaybackActive) ForgeOrange else Color.Black.copy(alpha = 0.55f))
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Cast,
-                        contentDescription = s.player_cast_direct_tv,
-                        tint = if (tvPlaybackActive) Color.Black else Color.White
-                    )
-                }
-
                 // Pulsante "Menu" principale che attiva gli altri
                 IconButton(
                     onClick = { showExtraControls = !showExtraControls },
@@ -3274,6 +3270,45 @@ fun PlayerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        // Unico pulsante mirroring: TV indipendente (link diretto), dentro la barra scorrevole
+                        IconButton(
+                            onClick = {
+                                if (currentStreamUrl.isBlank()) {
+                                    android.widget.Toast.makeText(context, castNotReadyText, android.widget.Toast.LENGTH_SHORT).show()
+                                } else {
+                                    val activity = context as? Activity
+                                    if (activity != null) {
+                                        castReloadKey++
+                                        val livePosition = runCatching { exoPlayer.currentPosition }.getOrDefault(0L)
+                                        val castPosition = if (livePosition > 0L) livePosition else resumePosition
+                                        com.example.cast.CastManager.showDeviceChooser(
+                                            activity,
+                                            com.example.cast.CastRequest(
+                                                streamUrl = currentStreamUrl,
+                                                provider = provider,
+                                                title = castTitle.ifBlank { "StreamForge" },
+                                                subtitle = castSubtitle,
+                                                positionMs = castPosition
+                                            ),
+                                            direct = true
+                                        )
+                                    } else {
+                                        android.widget.Toast.makeText(context, castNotReadyText, android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(if (tvPlaybackActive) ForgeOrange else Color.Black.copy(alpha = 0.5f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Cast,
+                                contentDescription = s.player_cast_direct_tv,
+                                tint = if (tvPlaybackActive) Color.Black else Color.White
+                            )
+                        }
+
                         // Pulsante Preferiti
                         IconButton(
                             onClick = { viewModel.toggleFavorite() },
@@ -3381,61 +3416,6 @@ fun PlayerScreen(
                                 }
                             }
                         }
-
-                        // Cast/Mirrorcast
-                        Box {
-                            IconButton(
-                                onClick = { showMirrorOptions = true },
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.5f))
-                            ) {
-                                Icon(
-                                    Icons.Default.Cast,
-                                    null,
-                                    tint = if (tvPlaybackActive) ForgeOrange else Color.White
-                                )
-                            }
-                            androidx.compose.material3.DropdownMenu(
-                                expanded = showMirrorOptions,
-                                onDismissRequest = { showMirrorOptions = false },
-                                modifier = Modifier.background(Color(0xFF2C2C2C))
-                            ) {
-                                androidx.compose.material3.DropdownMenuItem(
-                                    text = { Text(s.player_share_link, color = Color.White) },
-                                    onClick = {
-                                        showMirrorOptions = false
-                                        if (currentStreamUrl.isBlank()) {
-                                            android.widget.Toast.makeText(
-                                                context,
-                                                castNotReadyText,
-                                                android.widget.Toast.LENGTH_SHORT
-                                            ).show()
-                                        } else {
-                                            val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                                type = "text/plain"
-                                                putExtra(android.content.Intent.EXTRA_SUBJECT, castTitle.ifBlank { "StreamForge" })
-                                                putExtra(android.content.Intent.EXTRA_TEXT, currentStreamUrl)
-                                            }
-                                            context.startActivity(
-                                                android.content.Intent.createChooser(shareIntent, shareLinkLabel)
-                                            )
-                                        }
-                                    }
-                                )
-                                androidx.compose.material3.DropdownMenuItem(
-                                    text = { Text(s.player_mirror_screen, color = Color.White) },
-                                    onClick = {
-                                        showMirrorOptions = false
-                                        runCatching {
-                                            context.startActivity(android.content.Intent("android.settings.CAST_SETTINGS"))
-                                        }
-                                    }
-                                )
-                            }
-                        }
-
 
                     }
                 }
@@ -3603,6 +3583,12 @@ fun PlayerScreen(
                             ) {
                                 items(episodes, key = { it.id }) { ep ->
                                     val isCurrent = currentEpisode?.id == ep.id || currentEpisode?.number == ep.number
+                                    val sheetSeason = selectedSeasonNumber ?: currentSeason ?: 1
+                                    val epProgress = episodeProgressList.find {
+                                        it.provider == provider && it.mediaId == sheetItem?.id &&
+                                            it.seasonNumber == sheetSeason &&
+                                            (it.episodeId == ep.id || it.episodeNumber == ep.number)
+                                    }
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -3611,7 +3597,7 @@ fun PlayerScreen(
                                             .border(1.dp, if (isCurrent) ForgeOrange.copy(alpha = 0.5f) else SubtleBorder, RoundedCornerShape(12.dp))
                                             .clickable {
                                                 showPlayerSheet = false
-                                                sheetItem?.let { viewModel.playEpisode(it, selectedSeasonNumber ?: currentSeason ?: 1, ep) }
+                                                sheetItem?.let { viewModel.playEpisode(it, sheetSeason, ep) }
                                             }
                                             .padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -3631,15 +3617,47 @@ fun PlayerScreen(
                                                 fontSize = 13.sp
                                             )
                                         }
-                                        Text(
-                                            ep.name,
-                                            color = SoftWhite,
-                                            fontSize = 14.sp,
-                                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                ep.name,
+                                                color = SoftWhite,
+                                                fontSize = 14.sp,
+                                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (epProgress != null && epProgress.durationMillis > 0L && epProgress.positionMillis > 0L) {
+                                                Spacer(Modifier.height(4.dp))
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    LinearProgressIndicator(
+                                                        progress = { epProgress.fraction },
+                                                        modifier = Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(99.dp)),
+                                                        color = ForgeOrange,
+                                                        trackColor = Color.White.copy(alpha = 0.15f)
+                                                    )
+                                                    Text(
+                                                        "${(epProgress.fraction * 100).toInt()}%",
+                                                        color = ForgeOrange,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                    if (epProgress.isCompleted) {
+                                                        Icon(
+                                                            Icons.Default.CheckCircle,
+                                                            contentDescription = "Visto",
+                                                            tint = ForgeOrange,
+                                                            modifier = Modifier.size(13.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (epProgress?.isCompleted == true) {
+                                            Icon(Icons.Default.CheckCircle, null, tint = ForgeOrange, modifier = Modifier.size(16.dp))
+                                        }
                                         Icon(Icons.Default.PlayArrow, null, tint = if (isCurrent) ForgeOrange else SteelGrey)
                                     }
                                 }

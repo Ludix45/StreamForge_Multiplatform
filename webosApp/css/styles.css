@@ -421,6 +421,21 @@ html, body {
   flex-shrink: 0;
 }
 
+.episode-progress-bar {
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.15);
+  overflow: hidden;
+  flex: 1;
+}
+
+.episode-progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 99px;
+}
+
 /* Settings Cards */
 .settings-card {
   background: var(--surface);

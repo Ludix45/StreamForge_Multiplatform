@@ -9,6 +9,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.database.AppDatabase
 import com.example.data.database.ContinueWatchingItem
+import com.example.data.database.EpisodeProgress
 import com.example.data.database.FavoriteItem
 import com.example.data.model.Episode
 import com.example.data.model.MediaItem
@@ -37,6 +38,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val dao = db.continueWatchingDao()
     private val favDao = db.favoriteDao()
     private val historyDao = db.historyDao()
+    private val episodeProgressDao = db.episodeProgressDao()
     private val prefs = application.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
 
     private val _appLanguage = MutableStateFlow(prefs.getString("app_language", "en") ?: "en")
@@ -320,6 +322,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Continue Watching Flow (Feature 2)
     val continueWatchingList: StateFlow<List<ContinueWatchingItem>> = dao.getAll()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    // Per-episode progress flow (Feature: avanzamento di ogni episodio)
+    val episodeProgressList: StateFlow<List<EpisodeProgress>> = episodeProgressDao.getAll()
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
@@ -662,7 +672,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val provider = _selectedProvider.value
                 val uniqueDbId = "${provider}_${item.id}"
                 val savedItem = withContext(Dispatchers.IO) { dao.getById(uniqueDbId) }
-                val resumePos = savedItem?.lastPositionMillis ?: 0L
+                val savedPos = savedItem?.lastPositionMillis ?: 0L
+                val savedDur = savedItem?.durationMillis ?: 0L
+                // Se il film era già stato finito, al replay si riparte da zero.
+                val resumePos = if (isPlaybackCompleted(savedPos, savedDur)) 0L else savedPos
                 _playbackResumePosition.value = resumePos
 
                 val streamUrl = when (provider) {
@@ -789,12 +802,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val provider = _selectedProvider.value
                 val uniqueDbId = "${provider}_${item.id}"
                 val savedItem = withContext(Dispatchers.IO) { dao.getById(uniqueDbId) }
-                // Only resume the position if the last episode watched in DB is the exact same one!
-                val resumePos = if (savedItem?.lastEpisodeId == episode.id) {
-                    savedItem.lastPositionMillis ?: 0L
-                } else {
-                    0L
+                val episodeSaved = withContext(Dispatchers.IO) {
+                    episodeProgressDao.get(provider, item.id, seasonNumber, episode.id)
                 }
+                val legacyResume = if (savedItem?.lastEpisodeId == episode.id &&
+                    (savedItem.lastSeasonNumber == null || savedItem.lastSeasonNumber == seasonNumber)
+                ) {
+                    savedItem.lastPositionMillis ?: 0L
+                } else 0L
+                val legacyDuration = if (savedItem?.lastEpisodeId == episode.id &&
+                    (savedItem.lastSeasonNumber == null || savedItem.lastSeasonNumber == seasonNumber)
+                ) {
+                    savedItem.durationMillis ?: 0L
+                } else 0L
+                val savedPos = episodeSaved?.positionMillis ?: legacyResume
+                val savedDur = episodeSaved?.durationMillis ?: legacyDuration
+                // Riparti dall'inizio se l'episodio era già stato completato, altrimenti riprendi dal punto salvato.
+                val resumePos = if (isPlaybackCompleted(savedPos, savedDur)) 0L else savedPos
                 _playbackResumePosition.value = resumePos
 
                 // Load episodes of the current season if they are not loaded yet or do not contain this episode
@@ -992,7 +1016,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteContinueWatchingItem(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
+            val existing = dao.getById(id)
             dao.deleteById(id)
+            if (existing != null) {
+                episodeProgressDao.deleteForMedia(existing.provider, existing.mediaId)
+            }
         }
     }
 
@@ -1029,6 +1057,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val provider = _selectedProvider.value
         val uniqueDbId = "${provider}_${item.id}"
 
+        if (episode != null && seasonNum != null) {
+            val existing = episodeProgressDao.get(provider, item.id, seasonNum, episode.id)
+            // Non azzerare subito la barra piena di un episodio già completato quando lo si riapre da zero.
+            if (existing == null || (durationMillis ?: 0L) > 0L || (positionMillis ?: 0L) > 0L) {
+                episodeProgressDao.upsert(
+                    EpisodeProgress(
+                        provider = provider,
+                        mediaId = item.id,
+                        seasonNumber = seasonNum,
+                        episodeId = episode.id,
+                        episodeNumber = episode.number,
+                        positionMillis = positionMillis ?: 0L,
+                        durationMillis = durationMillis ?: 0L,
+                        timestamp = System.currentTimeMillis()
+                    )
+                )
+            }
+        }
+
         val dbItem = ContinueWatchingItem(
             id = uniqueDbId,
             provider = provider,
@@ -1063,6 +1110,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         
         Log.d("MainViewModel", "Saved to continue watching: $uniqueDbId, lastEp: ${episode?.number}, pos: $positionMillis, dur: $durationMillis")
     }
+
+    private fun isPlaybackCompleted(positionMillis: Long, durationMillis: Long): Boolean =
+        durationMillis > 0L && (
+            positionMillis >= durationMillis - 5_000L ||
+                positionMillis.toFloat() / durationMillis.toFloat() >= 0.95f
+        )
 }
 
 class MainViewModelFactory(private val application: Application) : ViewModelProvider.Factory {

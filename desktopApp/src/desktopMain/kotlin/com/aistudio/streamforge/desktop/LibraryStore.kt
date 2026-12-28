@@ -18,6 +18,18 @@ data class LibraryEntry(
     val durationMs: Long = 0L,
 )
 
+/** Progress saved for a single episode. */
+data class EpisodeProgressInfo(
+    val positionMs: Long,
+    val durationMs: Long
+) {
+    val fraction: Float
+        get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+
+    val isCompleted: Boolean
+        get() = durationMs > 0L && (positionMs >= durationMs - 5_000L || fraction >= 0.95f)
+}
+
 /**
  * Small desktop persistence layer for library metadata and user settings.
  * Never stores stream URLs, tokens, credentials, or cookies.
@@ -33,6 +45,7 @@ object DesktopLibraryStore {
     private const val SUBTITLE_LANGUAGE = "subtitle_language"
     private const val ONBOARDING_DONE = "onboarding_completed"
     private const val CUSTOM_TMDB_KEY = "custom_tmdb_key"
+    private const val EPISODE_PROGRESS = "episode_progress"
 
     fun favorites(): List<LibraryEntry> = read(FAVORITES)
     fun continueWatching(): List<LibraryEntry> = read(CONTINUE)
@@ -48,6 +61,17 @@ object DesktopLibraryStore {
     }
 
     fun saveProgress(entry: LibraryEntry) {
+        // Save per-episode progress when playing a series episode.
+        val episode = entry.episode
+        val season = entry.seasonNumber
+        if (episode != null && season != null) {
+            val existing = episodeProgress(entry.provider, entry.item.id, season, episode.id)
+            // Non azzerare subito un episodio già completato quando lo si riapre da zero.
+            if (existing == null || entry.durationMs > 0L || entry.resumePositionMs > 0L) {
+                putEpisodeProgress(entry.provider, entry.item.id, season, episode.id, entry.resumePositionMs, entry.durationMs)
+            }
+        }
+
         // Save to continue watching (last per item)
         val items = continueWatching()
             .filterNot { it.provider == entry.provider && it.item.id == entry.item.id }
@@ -59,6 +83,76 @@ object DesktopLibraryStore {
         val historyItems = history().toMutableList()
         historyItems.add(0, entry)
         write(HISTORY, historyItems.take(120))
+    }
+
+    fun episodeProgress(provider: String, mediaId: Long, seasonNumber: Int?, episodeId: Long?): EpisodeProgressInfo? {
+        if (seasonNumber == null || episodeId == null) return null
+        return runCatching {
+            val root = JSONObject(preferences.get(EPISODE_PROGRESS, "{}"))
+            val key = episodeKey(provider, mediaId, seasonNumber, episodeId)
+            if (!root.has(key)) return null
+            val obj = root.getJSONObject(key)
+            EpisodeProgressInfo(obj.optLong("position", 0L), obj.optLong("duration", 0L))
+        }.getOrNull()
+    }
+
+    fun episodeProgressForSeason(provider: String, mediaId: Long, seasonNumber: Int?): Map<Long, EpisodeProgressInfo> {
+        if (seasonNumber == null) return emptyMap()
+        return runCatching {
+            val root = JSONObject(preferences.get(EPISODE_PROGRESS, "{}"))
+            val prefix = "$provider|$mediaId|$seasonNumber|"
+            val result = mutableMapOf<Long, EpisodeProgressInfo>()
+            root.keys().forEach { key ->
+                if (key.startsWith(prefix)) {
+                    val episodeId = key.removePrefix(prefix).toLongOrNull()
+                    if (episodeId != null) {
+                        val obj = root.getJSONObject(key)
+                        result[episodeId] = EpisodeProgressInfo(obj.optLong("position", 0L), obj.optLong("duration", 0L))
+                    }
+                }
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+
+    /** Position to resume from for this entry: completed content restarts at zero. */
+    fun normalizedResumePosition(entry: LibraryEntry): Long {
+        val episode = entry.episode
+        val season = entry.seasonNumber
+        if (episode != null && season != null) {
+            val saved = episodeProgress(entry.provider, entry.item.id, season, episode.id)
+            return when {
+                saved != null && saved.isCompleted -> 0L
+                entry.resumePositionMs > 0L -> entry.resumePositionMs
+                saved != null -> saved.positionMs
+                else -> 0L
+            }
+        }
+        val saved = continueWatching().firstOrNull { it.provider == entry.provider && it.item.id == entry.item.id }
+        return when {
+            saved != null && saved.durationMs > 0L && isCompleted(saved.resumePositionMs, saved.durationMs) -> 0L
+            entry.resumePositionMs > 0L -> entry.resumePositionMs
+            saved != null && saved.episode == null -> saved.resumePositionMs
+            else -> 0L
+        }
+    }
+
+    fun isCompleted(positionMs: Long, durationMs: Long): Boolean =
+        durationMs > 0L && (positionMs >= durationMs - 5_000L || positionMs.toFloat() / durationMs.toFloat() >= 0.95f)
+
+    private fun episodeKey(provider: String, mediaId: Long, seasonNumber: Int, episodeId: Long): String =
+        "$provider|$mediaId|$seasonNumber|$episodeId"
+
+    private fun putEpisodeProgress(provider: String, mediaId: Long, seasonNumber: Int, episodeId: Long, positionMs: Long, durationMs: Long) {
+        runCatching {
+            val root = JSONObject(preferences.get(EPISODE_PROGRESS, "{}"))
+            root.put(episodeKey(provider, mediaId, seasonNumber, episodeId), JSONObject().apply {
+                put("position", positionMs)
+                put("duration", durationMs)
+                put("timestamp", System.currentTimeMillis())
+            })
+            preferences.put(EPISODE_PROGRESS, root.toString())
+        }
     }
 
     fun clearHistory() {

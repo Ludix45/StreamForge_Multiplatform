@@ -14,7 +14,7 @@ import kotlinx.coroutines.withContext
 object DomainManager {
     // Mappa interna contenente i domini in uso correntemente
     private var domains: Map<String, String> = mapOf(
-        "streamingcommunity" to "https://streamingcommunityz.pl/",
+        "streamingcommunity" to "https://streamingcommunityz.charity/",
         "animeunity" to "https://www.animeunity.so/",
         "animeworld" to "https://www.animeworld.ac/",
         "eurostreaming" to "https://eurostream.ing/",
@@ -104,6 +104,9 @@ object DomainManager {
                     map[key] = obj.getString(key)
                 }
                 if (map.isNotEmpty()) {
+                    if (map["streamingcommunity"] == "https://streamingcommunityz.pl/") {
+                        map["streamingcommunity"] = "https://streamingcommunityz.charity/"
+                    }
                     domains = map
                     Log.d("DomainManager", "Domini caricati dalla cache")
                 }
@@ -126,7 +129,7 @@ object DomainManager {
         
         // Fallback di sicurezza in caso non sia presente nella mappa (es. canali tv, servizi streaming ufficiali)
         return when (siteKey) {
-            "streamingcommunity" -> "https://streamingcommunityz.pl/"
+            "streamingcommunity" -> "https://streamingcommunityz.charity/"
             "animeunity" -> "https://www.animeunity.so/"
             "animeworld" -> "https://www.animeworld.ac/"
             "eurostreaming" -> "https://eurostream.ing/"

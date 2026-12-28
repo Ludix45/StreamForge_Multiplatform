@@ -48,7 +48,7 @@ jobs:
           keyPassword=${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}
           EOF
 
-      - name: Build Mobile (1.4.5) & TV (1.0.4) APKs
+      - name: Build Mobile (1.4.5) & TV (1.0.5) APKs
         env:
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           UPDATE_CHANNEL: test
@@ -61,8 +61,8 @@ jobs:
           mkdir -p dist-android
           MOBILE_APK=$(find app/build/outputs/apk/mobile/release -name "*.apk" | head -n 1)
           TV_APK=$(find app/build/outputs/apk/tv/release -name "*.apk" | head -n 1)
-          cp "$MOBILE_APK" dist-android/StreamForge-Android-1.4.5.apk
-          cp "$TV_APK" dist-android/StreamForge-TV-1.0.4.apk
+          cp "$MOBILE_APK" dist-android/StreamForge-Android-1.4.6.apk
+          cp "$TV_APK" dist-android/StreamForge-TV-1.0.5.apk
           ls -lh dist-android/
 
       - uses: actions/upload-artifact@v4
@@ -99,8 +99,8 @@ jobs:
           mkdir -p dist-desktop-linux
           DEB_FILE=$(find desktopApp/build/compose/binaries -name "*.deb" | head -n 1)
           RPM_FILE=$(find desktopApp/build/compose/binaries -name "*.rpm" | head -n 1)
-          cp "$DEB_FILE" dist-desktop-linux/StreamForge-Desktop-1.4.4.deb
-          cp "$RPM_FILE" dist-desktop-linux/StreamForge-Desktop-1.4.4.rpm
+          cp "$DEB_FILE" dist-desktop-linux/StreamForge-Desktop-1.4.5.deb
+          cp "$RPM_FILE" dist-desktop-linux/StreamForge-Desktop-1.4.5.rpm
           ls -lh dist-desktop-linux/
 
       - uses: actions/upload-artifact@v4
@@ -142,7 +142,7 @@ jobs:
           tar -czf dist-arch/build/streamforge-app.tar.gz -C dist-arch/build streamforge streamforge-logo.png
           cat > dist-arch/build/PKGBUILD <<'EOF'
           pkgname=streamforge-bin
-          pkgver=1.4.4
+          pkgver=1.4.5
           pkgrel=1
           pkgdesc="Desktop companion for StreamForge playback sources"
           arch=('x86_64')
@@ -173,7 +173,7 @@ jobs:
           EOF
           docker run --rm -v "$PWD/dist-arch/build:/build" -w /build archlinux:base-devel bash -lc "useradd -m builder || true; chown -R builder:builder /build; su builder -s /bin/bash -c 'cd /build && makepkg -d --noconfirm'"
           PKG_FILE=$(find dist-arch/build -maxdepth 1 -name "*.pkg.tar.zst" | head -n 1)
-          cp "$PKG_FILE" dist-arch/StreamForge-Desktop-1.4.4.pkg.tar.zst
+          cp "$PKG_FILE" dist-arch/StreamForge-Desktop-1.4.5.pkg.tar.zst
           ls -lh dist-arch/*.pkg.tar.zst
 
       - uses: actions/upload-artifact@v4
@@ -206,7 +206,7 @@ jobs:
         run: |
           mkdir -p dist-desktop-win
           MSI_FILE=$(find desktopApp/build/compose/binaries -name "*.msi" | head -n 1)
-          cp "$MSI_FILE" dist-desktop-win/StreamForge-Desktop-1.4.4.msi
+          cp "$MSI_FILE" dist-desktop-win/StreamForge-Desktop-1.4.5.msi
           ls -lh dist-desktop-win/
 
       - uses: actions/upload-artifact@v4
@@ -215,7 +215,7 @@ jobs:
           path: dist-desktop-win/*.msi
 
   build-webos:
-    name: Package LG webOS IPK (1.0.4)
+    name: Package LG webOS IPK (1.0.5)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -270,25 +270,25 @@ jobs:
             fi
           }
 
-          publish_rel "android-v1.4.5" \
-            "StreamForge Android 1.4.5" \
-            "Pre-release Android Mobile dal branch \`Test\` (versionCode 11). Firma release stabile e riproducibile (gli APK 1.4.2/1.4.3 avevano una chiave debug diversa per build: chi li ha installati deve fare una reinstallazione una tantum). Catalogo pubblico keyless (nessuna chiave TMDB richiesta), un solo pulsante mirroring nella barra del player con tutte le funzioni (Cast TV, TV indipendente, condividi link, mirroring schermo) e film consigliati nel player sempre popolati." \
-            artifacts/android-apks/StreamForge-Android-1.4.5.apk
+          publish_rel "android-v1.4.6" \
+            "StreamForge Android 1.4.6" \
+            "Pre-release Android Mobile dal branch \`Test\` (versionCode 12). Firma release stabile e riproducibile (gli APK 1.4.2/1.4.3 avevano una chiave debug diversa per build: chi li ha installati deve fare una reinstallazione una tantum). Catalogo pubblico keyless (nessuna chiave TMDB richiesta), un solo pulsante mirroring nella barra del player con tutte le funzioni (Cast TV, TV indipendente, condividi link, mirroring schermo) e film consigliati nel player sempre popolati." \
+            artifacts/android-apks/StreamForge-Android-1.4.6.apk
 
-          publish_rel "tv-v1.0.4" \
-            "StreamForge Android TV 1.0.4" \
-            "Pre-release Android TV dal branch \`Test\` (versionCode 5, package \`com.streamforge.tv\`). Catalogo pubblico keyless, player con barra di avanzamento, controlli ±10s, sottotitoli, preferiti, condivisione link, zoom, salto episodio e tendina con progressi per episodio; consigli film sempre popolati." \
-            artifacts/android-apks/StreamForge-TV-1.0.4.apk
+          publish_rel "tv-v1.0.5" \
+            "StreamForge Android TV 1.0.5" \
+            "Pre-release Android TV dal branch \`Test\` (versionCode 6, package \`com.streamforge.tv\`). Catalogo pubblico keyless, serie con stagioni/episodi sempre caricati da Cinemeta, ricerca titoli funzionante, copertine WebP/JPEG caricate, player con barra avanzamento, ±10s, sottotitoli, preferiti, condivisione link, zoom, salto episodio e consigli." \
+            artifacts/android-apks/StreamForge-TV-1.0.5.apk
 
-          publish_rel "desktop-v1.4.4" \
-            "StreamForge Desktop 1.4.4" \
-            "Pre-release Desktop dal branch \`Test\`. Nuovo player integrato con LibVLC incluso nel pacchetto e interfaccia Compose identica al player Android (controlli, tracce audio/sottotitoli, preferiti, zoom, link, playlist episodi/consigli). Catalogo pubblico keyless senza chiave TMDB. Pacchetti: Windows MSI, Linux DEB, RPM e Arch Linux (\`.pkg.tar.zst\`)." \
-            artifacts/desktop-windows/StreamForge-Desktop-1.4.4.msi \
-            artifacts/desktop-linux/StreamForge-Desktop-1.4.4.deb \
-            artifacts/desktop-linux/StreamForge-Desktop-1.4.4.rpm \
-            artifacts/desktop-arch/StreamForge-Desktop-1.4.4.pkg.tar.zst
+          publish_rel "desktop-v1.4.5" \
+            "StreamForge Desktop 1.4.5" \
+            "Pre-release Desktop dal branch \`Test\`. Serie con stagioni/episodi da Cinemeta, film avviabili con risoluzione automatica StreamingCommunity (domini aggiornati), ricerca titoli keyless funzionante e tutte le copertine WebP/JPEG caricate. Player LibVLC/Compose incluso con controlli, tracce, preferiti, zoom, link e playlist. Pacchetti: Windows MSI, Linux DEB, RPM e Arch Linux (\`.pkg.tar.zst\`)." \
+            artifacts/desktop-windows/StreamForge-Desktop-1.4.5.msi \
+            artifacts/desktop-linux/StreamForge-Desktop-1.4.5.deb \
+            artifacts/desktop-linux/StreamForge-Desktop-1.4.5.rpm \
+            artifacts/desktop-arch/StreamForge-Desktop-1.4.5.pkg.tar.zst
 
-          publish_rel "webos-v1.0.4" \
-            "StreamForge LG webOS 1.0.4" \
-            "Pre-release LG webOS dal branch \`Test\` (\`com.streamforge.webos\`). Player con barra di avanzamento cliccabile, controlli ±10s, sottotitoli, preferiti, copia link, zoom, tendina episodi/consigli e progressi per episodio; catalogo pubblico keyless senza chiave TMDB." \
-            artifacts/webos-ipk/com.streamforge.webos_1.0.4_all.ipk
+          publish_rel "webos-v1.0.5" \
+            "StreamForge LG webOS 1.0.5" \
+            "Pre-release LG webOS dal branch \`Test\` (\`com.streamforge.webos\`). Ricerca keyless, stagioni/episodi e copertine caricate dal catalogo pubblico, player con barra di avanzamento cliccabile, ±10s, sottotitoli, preferiti, copia link, zoom, tendina episodi/consigli e progressi per episodio." \
+            artifacts/webos-ipk/com.streamforge.webos_1.0.5_all.ipk

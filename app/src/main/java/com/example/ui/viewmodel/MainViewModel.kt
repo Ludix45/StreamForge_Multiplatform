@@ -413,12 +413,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 val results = when (_selectedProvider.value) {
-                    "StreamingCommunity" -> Scraper.searchStreamingCommunity(q)
-                    "AnimeWorld" -> Scraper.searchAnimeWorld(q)
-                    "EuroStreaming" -> Scraper.searchEuroStreaming(q)
-                    "Cinezo" -> Scraper.searchCinezo(q)
-                    "AnimeUnity" -> Scraper.searchAnimeUnity(q)
-                    else -> Scraper.searchMostraGuarda(q) // Use MostraGuarda/TMDB proxy for Discovery, RaiPlay, Mediaset, etc. to make them functional
+                    "StreamingCommunity", "Cinezo" -> Scraper.searchCinemeta(q)
+                    "AnimeWorld" -> runCatching { Scraper.searchAnimeWorld(q) }.getOrDefault(emptyList()).ifEmpty { Scraper.searchCinemeta(q) }
+                    "EuroStreaming" -> runCatching { Scraper.searchEuroStreaming(q) }.getOrDefault(emptyList()).ifEmpty { Scraper.searchCinemeta(q) }
+                    "AnimeUnity" -> runCatching { Scraper.searchAnimeUnity(q) }.getOrDefault(emptyList()).ifEmpty { Scraper.searchCinemeta(q) }
+                    else -> Scraper.searchCinemeta(q)
                 }
                 _searchResults.value = results
                 if (results.isEmpty()) {
@@ -445,6 +444,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
+            // Catalog titles: seasons/episodes always come from Cinemeta, so details
+            // render even if a streaming provider domain is temporarily unavailable.
+            if (Scraper.isCatalogItem(item) && _selectedProvider.value != "AnimeWorld" && _selectedProvider.value != "AnimeUnity") {
+                _isLoadingDetails.value = false
+                _selectedMediaItem.value = runCatching { Scraper.enrichWithMetadata(item) }.getOrDefault(item)
+                _seasons.value = emptyList()
+                _episodes.value = emptyList()
+                _selectedSeasonNumber.value = null
+                _detailsError.value = null
+                if (!item.isMovie) {
+                    _isLoadingDetails.value = true
+                    try {
+                        val czSeasons = Scraper.getCinezoSeasons(item)
+                        _seasons.value = czSeasons
+                        if (czSeasons.isNotEmpty()) {
+                            val targetSeasonNum = initialSeasonNumber ?: czSeasons.first().number
+                            val targetSn = czSeasons.find { it.number == targetSeasonNum } ?: czSeasons.first()
+                            _selectedSeasonNumber.value = targetSn.number
+                            _episodes.value = targetSn.episodes
+                        }
+                    } catch (e: Exception) {
+                        _detailsError.value = "Impossibile caricare i dettagli: ${e.message}"
+                    } finally {
+                        _isLoadingDetails.value = false
+                    }
+                }
+                return@launch
+            }
+
             var targetItem = item
             if (Scraper.isCatalogItem(item) && _selectedProvider.value != "Cinezo" && _selectedProvider.value != "MostraGuarda") {
                 _isLoadingDetails.value = true
@@ -459,6 +487,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     targetItem = searchRes.firstOrNull { it.isMovie == item.isMovie } ?: item
                 } catch(e: Exception) {
                     Log.e("MainViewModel", "Search fallback failed", e)
+                }
+                if (Scraper.isCatalogItem(targetItem) && !targetItem.isMovie) {
+                    // Provider unavailable: still show the Cinemeta seasons/episodes.
+                    try {
+                        val czSeasons = Scraper.getCinezoSeasons(targetItem)
+                        _seasons.value = czSeasons
+                        if (czSeasons.isNotEmpty()) {
+                            val targetSeasonNum = initialSeasonNumber ?: czSeasons.first().number
+                            val targetSn = czSeasons.find { it.number == targetSeasonNum } ?: czSeasons.first()
+                            _selectedSeasonNumber.value = targetSn.number
+                            _episodes.value = targetSn.episodes
+                        }
+                        _selectedMediaItem.value = targetItem
+                        _isLoadingDetails.value = false
+                        return@launch
+                    } catch (e: Exception) {
+                        Log.e("MainViewModel", "Catalog details fallback failed", e)
+                    }
                 }
             }
 
@@ -623,27 +669,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         else list.find { it.mediaId == item.id && it.provider == _selectedProvider.value }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
+    /** Finds a StreamingCommunity match for a Cinemeta catalog title, refreshing domains once if needed. */
+    private suspend fun findStreamingCommunityMatch(item: MediaItem): MediaItem? {
+        if (!Scraper.isCatalogItem(item)) return null
+        suspend fun lookup(): MediaItem? = runCatching {
+            Scraper.searchStreamingCommunity(item.name)
+        }.getOrDefault(emptyList()).firstOrNull { it.isMovie == item.isMovie }
+        var match = lookup()
+        if (match == null) {
+            runCatching { DomainManager.load(prefs) }
+            match = lookup()
+        }
+        return match
+    }
+
+    private fun matchWithCatalogMetadata(catalog: MediaItem, match: MediaItem): MediaItem = match.copy(
+        posterUrl = catalog.posterUrl ?: match.posterUrl,
+        backdropUrl = catalog.backdropUrl ?: match.backdropUrl,
+        overview = catalog.overview ?: match.overview,
+        voteAverage = catalog.voteAverage ?: match.voteAverage,
+        year = catalog.year ?: match.year
+    )
+
     fun playRecommendedMovie(item: MediaItem) {
         viewModelScope.launch {
-            var target = item
-            val provider = _selectedProvider.value
-            if (Scraper.isCatalogItem(item) && provider != "Cinezo" && provider != "MostraGuarda") {
-                target = runCatching {
-                    val list = when (provider) {
-                        "StreamingCommunity" -> Scraper.searchStreamingCommunity(item.name)
-                        "AnimeWorld" -> Scraper.searchAnimeWorld(item.name)
-                        "EuroStreaming" -> Scraper.searchEuroStreaming(item.name)
-                        "AnimeUnity" -> Scraper.searchAnimeUnity(item.name)
-                        else -> emptyList()
-                    }
-                    list.firstOrNull { it.isMovie } ?: item
-                }.getOrDefault(item)
-            }
-            _selectedMediaItem.value = target
+            _selectedMediaItem.value = item
             _seasons.value = emptyList()
             _episodes.value = emptyList()
             _selectedSeasonNumber.value = null
-            playMovie(target)
+            playMovie(item)
         }
     }
 
@@ -667,13 +721,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val resumePos = if (isPlaybackCompleted(savedPos, savedDur)) 0L else savedPos
                 _playbackResumePosition.value = resumePos
 
-                val streamUrl = when (provider) {
-                    "StreamingCommunity" -> Scraper.extractStreamingCommunityUrl(item, null)
-                    "AnimeWorld" -> Scraper.extractAnimeWorldUrl(item, null)
-                    "EuroStreaming" -> Scraper.extractEuroStreamingUrl(item, 1, 1)
-                    "Cinezo" -> Scraper.extractCinezoUrl(item, null, null)
-                    "AnimeUnity" -> Scraper.extractAnimeUnityUrl(item.id)
-                    else -> Scraper.extractMostraGuardaUrl(item, null, null)
+                var extractionItem = item
+                if (Scraper.isCatalogItem(item)) {
+                    findStreamingCommunityMatch(item)?.let { match ->
+                        extractionItem = matchWithCatalogMetadata(item, match)
+                    }
+                }
+                val streamUrl = try {
+                    when (provider) {
+                        "StreamingCommunity" -> Scraper.extractStreamingCommunityUrl(extractionItem, null)
+                        "AnimeWorld" -> Scraper.extractAnimeWorldUrl(extractionItem, null)
+                        "EuroStreaming" -> Scraper.extractEuroStreamingUrl(extractionItem, 1, 1)
+                        "Cinezo" -> Scraper.extractCinezoUrl(extractionItem, null, null)
+                        "AnimeUnity" -> Scraper.extractAnimeUnityUrl(extractionItem.id)
+                        else -> Scraper.extractMostraGuardaUrl(extractionItem, null, null)
+                    }
+                } catch (e: Exception) {
+                    if (provider != "StreamingCommunity" && Scraper.isCatalogItem(item)) {
+                        val scMatch = findStreamingCommunityMatch(item) ?: throw e
+                        Scraper.extractStreamingCommunityUrl(matchWithCatalogMetadata(item, scMatch), null)
+                    } else throw e
                 }
                 _activeStreamUrl.value = streamUrl
 
@@ -813,6 +880,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // Load episodes of the current season if they are not loaded yet or do not contain this episode
                 if (_episodes.value.isEmpty() || _episodes.value.none { it.id == episode.id }) {
                     try {
+                        if (Scraper.isCatalogItem(item)) {
+                            val czSeasons = Scraper.getCinezoSeasons(item)
+                            _seasons.value = czSeasons
+                            val targetSn = czSeasons.find { it.number == seasonNumber }
+                            if (targetSn != null) {
+                                _episodes.value = targetSn.episodes
+                                _selectedSeasonNumber.value = seasonNumber
+                            }
+                        } else {
                         when (provider) {
                             "StreamingCommunity" -> {
                                 val loadedEpisodes = Scraper.getStreamingCommunityEpisodes(item, seasonNumber)
@@ -859,18 +935,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 }
                             }
                         }
+                        }
                     } catch (e: Exception) {
                         Log.e("MainViewModel", "Error reloading episodes list on playEpisode", e)
                     }
                 }
 
-                val streamUrl = when (provider) {
-                    "StreamingCommunity" -> Scraper.extractStreamingCommunityUrl(item, episode.id)
-                    "AnimeWorld" -> Scraper.extractAnimeWorldUrl(item, episode.id)
-                    "EuroStreaming" -> Scraper.extractEuroStreamingUrl(item, seasonNumber, episode.number)
-                    "Cinezo" -> Scraper.extractCinezoUrl(item, seasonNumber, episode.number)
-                    "AnimeUnity" -> Scraper.extractAnimeUnityUrl(episode.id)
-                    else -> Scraper.extractMostraGuardaUrl(item, seasonNumber, episode.number)
+                var extractionItem = item
+                var extractionEpisode = episode
+                if (Scraper.isCatalogItem(item)) {
+                    findStreamingCommunityMatch(item)?.let { match ->
+                        extractionItem = matchWithCatalogMetadata(item, match)
+                        if (!match.isMovie) {
+                            val scEpisodes = runCatching { Scraper.getStreamingCommunityEpisodes(match, seasonNumber) }
+                                .getOrDefault(emptyList())
+                            scEpisodes.firstOrNull { it.number == episode.number }?.let { mapped ->
+                                extractionEpisode = mapped
+                            }
+                        }
+                    }
+                }
+                val streamUrl = try {
+                    when (provider) {
+                        "StreamingCommunity" -> Scraper.extractStreamingCommunityUrl(extractionItem, extractionEpisode.id)
+                        "AnimeWorld" -> Scraper.extractAnimeWorldUrl(extractionItem, extractionEpisode.id)
+                        "EuroStreaming" -> Scraper.extractEuroStreamingUrl(extractionItem, seasonNumber, extractionEpisode.number)
+                        "Cinezo" -> Scraper.extractCinezoUrl(extractionItem, seasonNumber, extractionEpisode.number)
+                        "AnimeUnity" -> Scraper.extractAnimeUnityUrl(extractionEpisode.id)
+                        else -> Scraper.extractMostraGuardaUrl(extractionItem, seasonNumber, extractionEpisode.number)
+                    }
+                } catch (e: Exception) {
+                    if (provider != "StreamingCommunity" && Scraper.isCatalogItem(item) && extractionItem !== item) {
+                        Scraper.extractStreamingCommunityUrl(extractionItem, extractionEpisode.id)
+                    } else throw e
                 }
                 _activeStreamUrl.value = streamUrl
 

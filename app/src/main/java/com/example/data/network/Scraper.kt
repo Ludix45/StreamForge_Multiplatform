@@ -10,6 +10,7 @@ import com.example.data.model.VideoParams
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
@@ -852,163 +853,167 @@ object Scraper {
         }
     }
 
+    /* ==========================================================================================
+       PUBLIC KEYLESS METADATA CATALOG (Cinemeta public API)
+       ========================================================================================== */
+    private const val CINEMETA_BASE = "https://v3-cinemeta.strem.io"
+    private const val CATALOG_SLUG_PREFIX = "cinemeta:"
+    private data class CinemetaCacheEntry(val at: Long, val body: String)
+    private val cinemetaCache = java.util.concurrent.ConcurrentHashMap<String, CinemetaCacheEntry>()
+
+    fun isCatalogItem(item: MediaItem): Boolean =
+        item.slug == "tmdb_home_item" || item.slug.startsWith(CATALOG_SLUG_PREFIX)
+
+    fun catalogImdbId(item: MediaItem): String? =
+        item.slug.removePrefix(CATALOG_SLUG_PREFIX).takeIf { item.slug.startsWith(CATALOG_SLUG_PREFIX) && it.startsWith("tt") }
+
+    private fun cinemetaType(isMovie: Boolean): String = if (isMovie) "movie" else "series"
+
+    private fun cinemetaFetch(path: String): String? {
+        val now = System.currentTimeMillis()
+        cinemetaCache[path]?.takeIf { now - it.at < 10 * 60_000L }?.let { return it.body }
+        return try {
+            val body = HttpClient.get("$CINEMETA_BASE$path")
+            if (cinemetaCache.size > 400) cinemetaCache.clear()
+            cinemetaCache[path] = CinemetaCacheEntry(now, body)
+            body
+        } catch (e: Exception) {
+            Log.e(TAG, "Cinemeta request failed: $path", e)
+            null
+        }
+    }
+
+    private fun cinemetaNumericId(imdbId: String): Long {
+        val digits = imdbId.removePrefix("tt").filter(Char::isDigit)
+        return digits.toLongOrNull() ?: kotlin.math.abs(imdbId.hashCode().toLong()).coerceAtLeast(1L)
+    }
+
+    private fun parseCinemetaMeta(obj: JSONObject, forcedMovie: Boolean? = null): MediaItem? {
+        val imdbId = obj.optString("id").ifBlank { obj.optString("imdb_id") }
+        if (!imdbId.startsWith("tt")) return null
+        val isMovie = forcedMovie ?: (obj.optString("type") != "series" && obj.optString("first_air_date").isBlank())
+        val title = obj.optString("name").ifBlank { obj.optString("title") }
+        if (title.isBlank()) return null
+        val poster = obj.optString("poster").takeIf { it.startsWith("http") }
+            ?.replace("/poster/small/", "/poster/medium/")
+        val background = obj.optString("background").takeIf { it.startsWith("http") }
+            ?.replace("/background/medium/", "/background/large/")
+        val overview = obj.optString("description").takeIf { it.isNotBlank() && it != "null" }
+        val rating = obj.optString("imdbRating").toDoubleOrNull()?.takeIf { it > 0.0 }
+            ?: obj.optDouble("vote_average", 0.0).takeIf { it > 0.0 }
+        val year = obj.optString("releaseInfo")
+            .ifBlank { obj.optString("year").ifBlank { obj.optString("released") } }
+            .take(4).takeIf { it.length == 4 && it.all(Char::isDigit) }
+        return MediaItem(
+            id = cinemetaNumericId(imdbId),
+            name = title,
+            type = if (isMovie) "movie" else "tv",
+            slug = "$CATALOG_SLUG_PREFIX$imdbId",
+            posterUrl = poster,
+            year = year,
+            providerLanguage = defaultProviderLanguage,
+            overview = overview,
+            backdropUrl = background,
+            voteAverage = rating
+        )
+    }
+
+    private fun parseCinemetaCatalog(body: String, isMovie: Boolean): List<MediaItem> {
+        val metas = runCatching { JSONObject(body).optJSONArray("metas") }.getOrNull() ?: return emptyList()
+        val result = mutableListOf<MediaItem>()
+        for (i in 0 until metas.length()) {
+            val obj = metas.optJSONObject(i) ?: continue
+            parseCinemetaMeta(obj, isMovie)?.let(result::add)
+        }
+        return result
+    }
+
+    private suspend fun cinemetaCatalog(isMovie: Boolean, extraPath: String = ""): List<MediaItem> =
+        withContext(Dispatchers.IO) {
+            val type = cinemetaType(isMovie)
+            val body = cinemetaFetch("/catalog/$type/top$extraPath.json") ?: return@withContext emptyList()
+            parseCinemetaCatalog(body, isMovie)
+        }
+
+    private suspend fun fetchCinemetaMeta(imdbId: String, isMovie: Boolean): JSONObject? =
+        withContext(Dispatchers.IO) {
+            val body = cinemetaFetch("/meta/${cinemetaType(isMovie)}/$imdbId.json") ?: return@withContext null
+            runCatching { JSONObject(body).optJSONObject("meta") }.getOrNull()
+        }
+
+    suspend fun resolveImdbId(item: MediaItem): String? = withContext(Dispatchers.IO) {
+        catalogImdbId(item)?.let { return@withContext it }
+        val clean = cleanSearchTitle(item.name)
+        if (clean.isBlank()) return@withContext null
+        val candidates = searchCinemeta(clean)
+        val match = candidates.firstOrNull { it.isMovie == item.isMovie } ?: candidates.firstOrNull()
+        match?.let(::catalogImdbId)
+    }
+
     private suspend fun enrichList(items: List<MediaItem>): List<MediaItem> = withContext(Dispatchers.IO) {
-        items.map { item ->
-            async { enrichWithTMDB(item) }
-        }.awaitAll()
+        items.map { item -> async { enrichWithMetadata(item) } }.awaitAll()
     }
 
-    suspend fun enrichWithTMDB(item: MediaItem): MediaItem = withContext(Dispatchers.IO) {
-        // Note: enrichWithTMDB already checks if posterUrl contains tmdb.org; let's also allow enriching when overview is missing
-        if (!item.posterUrl.isNullOrBlank() && item.posterUrl!!.contains("tmdb.org") && !item.overview.isNullOrBlank()) return@withContext item
-        
-        val type = if (item.isMovie) "movie" else "tv"
-        // Pulizia nome: rimuove (2024), (SUB), [ITA] etc per migliorare il matching su TMDB
-        val cleanName = item.name
-            .replace(Regex("""\(\d{4}\)"""), "")
-            .replace(Regex("""\[.*?\]"""), "")
-            .replace(Regex("""\s+-\s+.*$"""), "")
-            .trim()
-            
-        val encodedQuery = URLEncoder.encode(cleanName, "UTF-8")
-        
+    suspend fun enrichWithMetadata(item: MediaItem): MediaItem = withContext(Dispatchers.IO) {
+        if (catalogImdbId(item) != null && !item.posterUrl.isNullOrBlank() &&
+            !item.overview.isNullOrBlank() && !item.backdropUrl.isNullOrBlank()
+        ) return@withContext item
         try {
-            val lang = apiLanguage.ifBlank { "it-IT" }
-            val url = "https://api.themoviedb.org/3/search/$type?api_key=$tmdbApiKey&query=$encodedQuery&language=$lang"
-            val json = HttpClient.get(url)
-            val results = JSONObject(json).optJSONArray("results")
-            if (results != null && results.length() > 0) {
-                val match = results.getJSONObject(0)
-                val path = match.optString("poster_path", "")
-                val backdropPath = match.optString("backdrop_path", "")
-                val overview = match.optString("overview", "").takeIf { it.isNotBlank() && it != "null" }
-                val rating = match.optDouble("vote_average", 0.0).takeIf { it > 0.0 }
-                val newPoster = if (path.isNotEmpty() && path != "null") "https://image.tmdb.org/t/p/w500$path" else item.posterUrl
-                val newBackdrop = if (backdropPath.isNotEmpty() && backdropPath != "null") "https://image.tmdb.org/t/p/w1280$backdropPath" else item.backdropUrl
-                return@withContext item.copy(
-                    posterUrl = newPoster,
-                    backdropUrl = newBackdrop,
-                    overview = overview ?: item.overview,
-                    voteAverage = rating ?: item.voteAverage
-                )
-            }
+            val imdb = resolveImdbId(item) ?: return@withContext item
+            val meta = fetchCinemetaMeta(imdb, item.isMovie) ?: return@withContext item
+            val enriched = parseCinemetaMeta(meta, item.isMovie) ?: return@withContext item
+            item.copy(
+                posterUrl = item.posterUrl ?: enriched.posterUrl,
+                backdropUrl = item.backdropUrl ?: enriched.backdropUrl,
+                overview = item.overview ?: enriched.overview,
+                voteAverage = item.voteAverage ?: enriched.voteAverage,
+                year = item.year ?: enriched.year
+            )
         } catch (e: Exception) {
-            Log.e(TAG, "TMDB Enrichment failed for ${item.name}", e)
+            Log.e(TAG, "Metadata enrichment failed for ${item.name}", e)
+            item
         }
-        item
     }
 
+    suspend fun enrichWithTMDB(item: MediaItem): MediaItem = enrichWithMetadata(item)
 
-    suspend fun searchCinezo(query: String): List<MediaItem> = withContext(Dispatchers.IO) {
-        val list = mutableListOf<MediaItem>()
-        val encodedQuery = URLEncoder.encode(query, "UTF-8")
-        val apiKey = tmdbApiKey
-
-        // Search Movies
-        try {
-            val movieUrl = "https://api.themoviedb.org/3/search/movie?api_key=$apiKey&query=$encodedQuery&language=it"
-            val mJson = HttpClient.get(movieUrl)
-            val mObj = JSONObject(mJson)
-            val results = mObj.optJSONArray("results")
-            if (results != null) {
-                val limit = minOf(results.length(), 10)
-                for (i in 0 until limit) {
-                    val m = results.getJSONObject(i)
-                    val posterPath = m.optString("poster_path", "")
-                    val posterUrl = if (posterPath.isNotEmpty() && posterPath != "null") "https://image.tmdb.org/t/p/w500$posterPath" else null
-                    val releaseDate = m.optString("release_date", "")
-                    val year = if (releaseDate.length >= 4) releaseDate.substring(0, 4) else null
-
-                    list.add(
-                        MediaItem(
-                            id = m.getLong("id"),
-                            name = m.optString("title", m.optString("original_title", "")),
-                            type = "film",
-                            slug = "movie",
-                            posterUrl = posterUrl,
-                            year = year,
-                            providerLanguage = "it"
-                        )
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Cinezo movie TMDB search failed", e)
+    suspend fun searchCinemeta(query: String): List<MediaItem> = withContext(Dispatchers.IO) {
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20")
+        if (encoded.isBlank()) return@withContext emptyList()
+        val movies = async {
+            cinemetaFetch("/catalog/movie/top/search=$encoded.json")?.let { parseCinemetaCatalog(it, true) }.orEmpty()
         }
-
-        // Search TV series
-        try {
-            val tvUrl = "https://api.themoviedb.org/3/search/tv?api_key=$apiKey&query=$encodedQuery&language=it"
-            val tvJson = HttpClient.get(tvUrl)
-            val tvObj = JSONObject(tvJson)
-            val results = tvObj.optJSONArray("results")
-            if (results != null) {
-                val limit = minOf(results.length(), 10)
-                for (i in 0 until limit) {
-                    val s = results.getJSONObject(i)
-                    val posterPath = s.optString("poster_path", "")
-                    val posterUrl = if (posterPath.isNotEmpty() && posterPath != "null") "https://image.tmdb.org/t/p/w500$posterPath" else null
-                    val firstAirDate = s.optString("first_air_date", "")
-                    val year = if (firstAirDate.length >= 4) firstAirDate.substring(0, 4) else null
-
-                    list.add(
-                        MediaItem(
-                            id = s.getLong("id"),
-                            name = s.optString("name", s.optString("original_name", "")),
-                            type = "tv",
-                            slug = "tv",
-                            posterUrl = posterUrl,
-                            year = year,
-                            providerLanguage = "it"
-                        )
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Cinezo TV TMDB search failed", e)
+        val series = async {
+            cinemetaFetch("/catalog/series/top/search=$encoded.json")?.let { parseCinemetaCatalog(it, false) }.orEmpty()
         }
-
-        scoreAndRank(list, query)
+        scoreAndRank((movies.await() + series.await()).distinctBy { it.slug }, query)
     }
+
+    suspend fun searchCinezo(query: String): List<MediaItem> = searchCinemeta(query)
 
     suspend fun getCinezoSeasons(item: MediaItem): List<Season> = withContext(Dispatchers.IO) {
-        val list = mutableListOf<Season>()
-        val tmdbId = item.id
-        val apiKey = tmdbApiKey
-        val detailUrl = "https://api.themoviedb.org/3/tv/$tmdbId?api_key=$apiKey&language=it"
-
-        try {
-            val jsonStr = HttpClient.get(detailUrl)
-            val obj = JSONObject(jsonStr)
-            val seasonsArr = obj.optJSONArray("seasons")
-            if (seasonsArr != null) {
-                for (i in 0 until seasonsArr.length()) {
-                    val rawSeason = seasonsArr.getJSONObject(i)
-                    val sn = rawSeason.optInt("season_number", 0)
-                    if (sn == 0) continue // Skip specials
-
-                    val name = rawSeason.optString("name", "Stagione $sn")
-                    val epCount = rawSeason.optInt("episode_count", 0)
-
-                    val eps = mutableListOf<Episode>()
-                    for (epNum in 1..epCount) {
-                        eps.add(
-                            Episode(
-                                id = epNum.toLong(),
-                                number = epNum,
-                                name = "Episodio $epNum"
-                            )
-                        )
-                    }
-
-                    list.add(Season(sn, name, eps))
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed loading Cinezo seasons via TMDB id=$tmdbId", e)
+        if (item.isMovie) return@withContext emptyList()
+        val imdb = resolveImdbId(item) ?: return@withContext emptyList()
+        val meta = fetchCinemetaMeta(imdb, false) ?: return@withContext emptyList()
+        val videos = meta.optJSONArray("videos") ?: return@withContext emptyList()
+        val grouped = sortedMapOf<Int, MutableList<Episode>>()
+        for (i in 0 until videos.length()) {
+            val v = videos.optJSONObject(i) ?: continue
+            val season = v.optInt("season", v.optInt("season_number", -1))
+            val epNumber = v.optInt("episode", v.optInt("episode_number", 0))
+            if (season <= 0 || epNumber <= 0) continue
+            val epName = v.optString("name").ifBlank { v.optString("title").ifBlank { "Episodio $epNumber" } }
+            grouped.getOrPut(season) { mutableListOf() }.add(
+                Episode(id = epNumber.toLong(), number = epNumber, name = epName)
+            )
         }
-
-        list
+        grouped.map { (season, eps) ->
+            Season(
+                number = season,
+                name = "Stagione $season",
+                episodes = eps.distinctBy { it.number }.sortedBy { it.number }
+            )
+        }
     }
 
     private fun unwrapProxyUrl(url: String): String {
@@ -1054,7 +1059,7 @@ object Scraper {
     }
 
     suspend fun extractCinezoUrl(item: MediaItem, season: Int?, episode: Int?): String = withContext(Dispatchers.IO) {
-        val tmdbId = item.id
+        val tmdbId = if (isCatalogItem(item)) resolveCinezoTmdbId(item) else item.id
         val isMovie = item.isMovie
         val sNum = season ?: 1
         val epNum = episode ?: 1
@@ -1138,161 +1143,34 @@ object Scraper {
         throw Exception("Non è stato possibile estrarre un link funzionante per Cinezo da nessuno dei server disponibili.")
     }
 
-    private suspend fun getImdbId(tmdbId: Long, isMovie: Boolean): String? {
-        val type = if (isMovie) "movie" else "tv"
-        val apiKey = tmdbApiKey
-        val url = "https://api.themoviedb.org/3/$type/$tmdbId/external_ids?api_key=$apiKey"
-        try {
-            val jsonStr = HttpClient.get(url)
-            val jsonObj = JSONObject(jsonStr)
-            val imdbId = jsonObj.optString("imdb_id", "")
-            return if (imdbId.isNotEmpty() && imdbId != "null") imdbId.removePrefix("tt") else null
-        } catch (e: Exception) {
-            Log.e(TAG, "getImdbId error", e)
-            return null
-        }
+    private suspend fun resolveCinezoTmdbId(item: MediaItem): Long {
+        val imdb = resolveImdbId(item)
+            ?: throw Exception("Nessun identificativo pubblico trovato per ${item.name}.")
+        val meta = fetchCinemetaMeta(imdb, item.isMovie)
+            ?: throw Exception("Metadati non disponibili per ${item.name}.")
+        val tmdbId = meta.optLong("moviedb_id", 0L)
+        if (tmdbId <= 0L) throw Exception("ID catalogo non disponibile per ${item.name}.")
+        return tmdbId
     }
 
-    var tmdbApiKey = ""
-    var apiLanguage = "it-IT"
     var defaultProviderLanguage = "it"
 
-    suspend fun getTrending(isMovie: Boolean): List<MediaItem> = withContext(Dispatchers.IO) {
-        val type = if (isMovie) "movie" else "tv"
-        val url = "https://api.themoviedb.org/3/trending/$type/week?api_key=$tmdbApiKey&language=$apiLanguage"
-        val results = mutableListOf<MediaItem>()
-        try {
-            val jsonStr = HttpClient.get(url)
-            val jsonArr = JSONObject(jsonStr).optJSONArray("results") ?: return@withContext emptyList()
-            for (i in 0 until jsonArr.length()) {
-                val obj = jsonArr.getJSONObject(i)
-                val id = obj.optLong("id")
-                val title = obj.optString("title").takeIf { it.isNotBlank() } ?: obj.optString("name")
-                val posterPath = obj.optString("poster_path")
-                val backdropPath = obj.optString("backdrop_path")
-                val overview = obj.optString("overview").takeIf { it.isNotBlank() && it != "null" }
-                val rating = obj.optDouble("vote_average", 0.0).takeIf { it > 0.0 }
-                val releaseDate = obj.optString("release_date").takeIf { it.isNotBlank() } ?: obj.optString("first_air_date")
-                val year = releaseDate.split("-").firstOrNull() ?: ""
-                results.add(MediaItem(
-                    id = id,
-                    name = title,
-                    type = type,
-                    slug = "tmdb_home_item",
-                    posterUrl = if (posterPath.isNotBlank() && posterPath != "null") "https://image.tmdb.org/t/p/w500$posterPath" else null,
-                    year = year,
-                    providerLanguage = defaultProviderLanguage,
-                    overview = overview,
-                    backdropUrl = if (backdropPath.isNotBlank() && backdropPath != "null") "https://image.tmdb.org/t/p/w1280$backdropPath" else null,
-                    voteAverage = rating
-                ))
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "getTrending error (TMDB)", e)
-        }
-        results
-    }
+    suspend fun getTrending(isMovie: Boolean): List<MediaItem> = cinemetaCatalog(isMovie)
 
-    suspend fun getMoviesByGenre(genreId: Int): List<MediaItem> = withContext(Dispatchers.IO) {
-        val url = "https://api.themoviedb.org/3/discover/movie?api_key=$tmdbApiKey&language=$apiLanguage&with_genres=$genreId&sort_by=popularity.desc"
-        val results = mutableListOf<MediaItem>()
-        try {
-            val jsonStr = HttpClient.get(url)
-            val jsonArr = JSONObject(jsonStr).optJSONArray("results") ?: return@withContext emptyList()
-            for (i in 0 until jsonArr.length()) {
-                val obj = jsonArr.getJSONObject(i)
-                val id = obj.optLong("id")
-                val title = obj.optString("title")
-                val posterPath = obj.optString("poster_path")
-                val backdropPath = obj.optString("backdrop_path")
-                val overview = obj.optString("overview").takeIf { it.isNotBlank() && it != "null" }
-                val rating = obj.optDouble("vote_average", 0.0).takeIf { it > 0.0 }
-                val releaseDate = obj.optString("release_date")
-                val year = releaseDate.split("-").firstOrNull() ?: ""
-                results.add(MediaItem(
-                    id = id,
-                    name = title,
-                    type = "movie",
-                    slug = "tmdb_home_item",
-                    posterUrl = if (posterPath.isNotBlank() && posterPath != "null") "https://image.tmdb.org/t/p/w500$posterPath" else null,
-                    year = year,
-                    providerLanguage = defaultProviderLanguage,
-                    overview = overview,
-                    backdropUrl = if (backdropPath.isNotBlank() && backdropPath != "null") "https://image.tmdb.org/t/p/w1280$backdropPath" else null,
-                    voteAverage = rating
-                ))
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "getMoviesByGenre error (TMDB)", e)
+    suspend fun getMoviesByGenre(genreId: Int): List<MediaItem> {
+        val genre = when (genreId) {
+            28 -> "Action"
+            35 -> "Comedy"
+            12 -> "Adventure"
+            16 -> "Animation"
+            18 -> "Drama"
+            27 -> "Horror"
+            878 -> "Sci-Fi"
+            53 -> "Thriller"
+            else -> return cinemetaCatalog(true)
         }
-        results
-    }
-
-    suspend fun getRecommendations(tmdbId: Long, isMovie: Boolean): List<MediaItem> = withContext(Dispatchers.IO) {
-        val type = if (isMovie) "movie" else "tv"
-        val url = "https://api.themoviedb.org/3/$type/$tmdbId/recommendations?api_key=$tmdbApiKey&language=$apiLanguage"
-        val results = mutableListOf<MediaItem>()
-        try {
-            val jsonStr = HttpClient.get(url)
-            val jsonArr = JSONObject(jsonStr).optJSONArray("results") ?: return@withContext emptyList()
-            for (i in 0 until jsonArr.length()) {
-                val obj = jsonArr.getJSONObject(i)
-                val id = obj.optLong("id")
-                val title = obj.optString("title").takeIf { it.isNotBlank() } ?: obj.optString("name")
-                val posterPath = obj.optString("poster_path")
-                val backdropPath = obj.optString("backdrop_path")
-                val overview = obj.optString("overview").takeIf { it.isNotBlank() && it != "null" }
-                val rating = obj.optDouble("vote_average", 0.0).takeIf { it > 0.0 }
-                val releaseDate = obj.optString("release_date").takeIf { it.isNotBlank() } ?: obj.optString("first_air_date")
-                val year = releaseDate.split("-").firstOrNull() ?: ""
-                results.add(MediaItem(
-                    id = id,
-                    name = title,
-                    type = type,
-                    slug = "tmdb_home_item",
-                    posterUrl = if (posterPath.isNotBlank() && posterPath != "null") "https://image.tmdb.org/t/p/w500$posterPath" else null,
-                    year = year,
-                    providerLanguage = defaultProviderLanguage,
-                    overview = overview,
-                    backdropUrl = if (backdropPath.isNotBlank() && backdropPath != "null") "https://image.tmdb.org/t/p/w1280$backdropPath" else null,
-                    voteAverage = rating
-                ))
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "getRecommendations error (TMDB)", e)
-        }
-        results
-    }
-
-    private fun parseTmdbMediaArray(arr: JSONArray, forcedType: String? = null): List<MediaItem> {
-        val results = mutableListOf<MediaItem>()
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val id = obj.optLong("id")
-            if (id == 0L) continue
-            val type = forcedType ?: if (obj.optString("media_type") == "tv" || obj.optString("first_air_date").isNotBlank()) "tv" else "movie"
-            val title = obj.optString("title").takeIf { it.isNotBlank() } ?: obj.optString("name")
-            if (title.isBlank()) continue
-            val posterPath = obj.optString("poster_path")
-            val backdropPath = obj.optString("backdrop_path")
-            val overview = obj.optString("overview").takeIf { it.isNotBlank() && it != "null" }
-            val rating = obj.optDouble("vote_average", 0.0).takeIf { it > 0.0 }
-            val releaseDate = obj.optString("release_date").takeIf { it.isNotBlank() } ?: obj.optString("first_air_date")
-            val year = releaseDate.split("-").firstOrNull() ?: ""
-            results.add(MediaItem(
-                id = id,
-                name = title,
-                type = type,
-                slug = "tmdb_home_item",
-                posterUrl = if (posterPath.isNotBlank() && posterPath != "null") "https://image.tmdb.org/t/p/w500$posterPath" else null,
-                year = year,
-                providerLanguage = defaultProviderLanguage,
-                overview = overview,
-                backdropUrl = if (backdropPath.isNotBlank() && backdropPath != "null") "https://image.tmdb.org/t/p/w1280$backdropPath" else null,
-                voteAverage = rating
-            ))
-        }
-        return results
+        val encoded = URLEncoder.encode(genre, "UTF-8").replace("+", "%20")
+        return cinemetaCatalog(true, "/genre=$encoded")
     }
 
     private fun cleanSearchTitle(name: String): String = name
@@ -1303,19 +1181,30 @@ object Scraper {
 
     private suspend fun recommendationsForSeed(seed: RecommendationSeed): List<MediaItem> {
         val clean = cleanSearchTitle(seed.name)
-        if (clean.isBlank() || tmdbApiKey.isBlank()) return emptyList()
-        val type = if (seed.isMovie) "movie" else "tv"
-        val query = URLEncoder.encode(clean, "UTF-8")
-        val lang = apiLanguage.ifBlank { "it-IT" }
+        if (clean.isBlank()) return emptyList()
         return try {
-            val searchJson = HttpClient.get("https://api.themoviedb.org/3/search/$type?api_key=$tmdbApiKey&query=$query&language=$lang")
-            val searchResults = JSONObject(searchJson).optJSONArray("results") ?: return emptyList()
-            if (searchResults.length() == 0) return emptyList()
-            val tmdbId = searchResults.getJSONObject(0).optLong("id")
-            if (tmdbId == 0L) return emptyList()
-            val recJson = HttpClient.get("https://api.themoviedb.org/3/$type/$tmdbId/recommendations?api_key=$tmdbApiKey&language=$lang")
-            val arr = JSONObject(recJson).optJSONArray("results") ?: return emptyList()
-            parseTmdbMediaArray(arr, type).take(20)
+            val candidates = searchCinemeta(clean)
+            val seedItem = candidates.firstOrNull { it.isMovie == seed.isMovie } ?: candidates.firstOrNull()
+                ?: return emptyList()
+            val imdb = catalogImdbId(seedItem) ?: return emptyList()
+            val meta = fetchCinemetaMeta(imdb, seedItem.isMovie) ?: return emptyList()
+            val genresArr = meta.optJSONArray("genres")
+            val genres = if (genresArr != null) (0 until genresArr.length()).map { genresArr.optString(it) }.filter { it.isNotBlank() } else emptyList()
+            val chosenGenres = genres.take(2).ifEmpty { listOf(if (seedItem.isMovie) "Action" else "Drama") }
+            val batches = coroutineScope {
+                chosenGenres.map { genre ->
+                    val encoded = URLEncoder.encode(genre, "UTF-8").replace("+", "%20")
+                    async { cinemetaCatalog(seedItem.isMovie, "/genre=$encoded") }
+                }.awaitAll()
+            }
+            val seen = mutableSetOf<String>()
+            val results = mutableListOf<MediaItem>()
+            batches.flatten().forEach { item ->
+                val key = item.name.lowercase().trim()
+                if (key == clean.lowercase().trim()) return@forEach
+                if (seen.add(item.slug)) results.add(item)
+            }
+            results.sortedByDescending { it.voteAverage ?: 0.0 }.take(20)
         } catch (e: Exception) {
             Log.e(TAG, "Personalized recommendations failed for ${seed.name}", e)
             emptyList()
@@ -1323,32 +1212,30 @@ object Scraper {
     }
 
     /**
-     * Costruisce consigli coerenti con la cronologia dell'utente: ogni titolo visto
-     * (film o serie) viene risolto su TMDB per nome e i relativi consigli vengono
-     * aggregati, pesati per frequenza/rating e ripuliti dai titoli già visti.
+     * Costruisce consigli coerenti con la cronologia dell'utente usando il catalogo
+     * pubblico Cinemeta (nessuna chiave API): ogni titolo viene risolto per nome,
+     * se ne leggono i generi e si aggregano i risultati più votati escludendo i visti.
      */
     suspend fun getRecommendationsForProfile(
         seeds: List<RecommendationSeed>,
         limit: Int = 24,
         excludeNames: Set<String> = emptySet()
     ): List<MediaItem> = withContext(Dispatchers.IO) {
-        if (seeds.isEmpty() || tmdbApiKey.isBlank()) return@withContext emptyList()
+        if (seeds.isEmpty()) return@withContext emptyList()
         val distinctSeeds = seeds
             .filter { it.name.isNotBlank() }
             .distinctBy { it.name.lowercase().trim() + "_" + it.isMovie }
-            .take(8)
-        val batches = distinctSeeds.map { seed ->
-            async { recommendationsForSeed(seed) }
-        }.awaitAll()
+            .take(4)
+        val batches = distinctSeeds.map { seed -> async { recommendationsForSeed(seed) } }.awaitAll()
         val excluded = excludeNames.map { it.lowercase().trim() }.toSet()
-        val aggregated = LinkedHashMap<Long, Pair<MediaItem, Double>>()
+        val aggregated = LinkedHashMap<String, Pair<MediaItem, Double>>()
         batches.forEach { batch ->
             batch.forEach { item ->
                 val key = item.name.lowercase().trim()
                 if (key in excluded) return@forEach
                 val weight = 1.0 + ((item.voteAverage ?: 0.0) / 10.0)
-                val existing = aggregated[item.id]
-                aggregated[item.id] = if (existing == null) {
+                val existing = aggregated[item.slug]
+                aggregated[item.slug] = if (existing == null) {
                     item to weight
                 } else {
                     existing.first to (existing.second + weight + 0.75)
@@ -1367,7 +1254,8 @@ object Scraper {
     suspend fun getMostraGuardaSeasons(item: MediaItem): List<Season> = getCinezoSeasons(item)
 
     suspend fun extractMostraGuardaUrl(item: MediaItem, season: Int?, episode: Int?): String = withContext(Dispatchers.IO) {
-        val imdbId = getImdbId(item.id, item.isMovie) ?: throw Exception("Nessun IMDb ID trovato per MostraGuarda.")
+        val imdbId = (catalogImdbId(item) ?: resolveImdbId(item))?.removePrefix("tt")
+            ?: throw Exception("Nessun IMDb ID trovato per MostraGuarda.")
         
         val baseVidxgo = DomainManager.getUrl("mostraguarda").trimEnd('/')
         val embedUrl = if (item.isMovie) {

@@ -51,9 +51,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _subtitleLanguage = MutableStateFlow(prefs.getString("sub_language", "off") ?: "off")
     val subtitleLanguage = _subtitleLanguage.asStateFlow()
 
-    private val _tmdbApiKey = MutableStateFlow(com.example.BuildConfig.TMDB_API_KEY)
-    val tmdbApiKey = _tmdbApiKey.asStateFlow()
-
     private val _isOnboardingCompleted = MutableStateFlow(prefs.getBoolean("onboarding_completed", false))
     val isOnboardingCompleted = _isOnboardingCompleted.asStateFlow()
 
@@ -94,15 +91,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _subtitleLanguage.value = lang
     }
 
-    fun setTmdbApiKey(key: String) {
-        // Use the key from build config
-        _tmdbApiKey.value = com.example.BuildConfig.TMDB_API_KEY
-        updateScraperSettings()
-    }
-
     private fun updateScraperSettings() {
-        Scraper.tmdbApiKey = _tmdbApiKey.value
-        Scraper.apiLanguage = if (_appLanguage.value == "it") "it-IT" else "en-US"
         Scraper.defaultProviderLanguage = _providerLanguage.value
     }
 
@@ -307,7 +296,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _homeRecommended.value = recs.take(24)
 
                 if (apiMovies.isEmpty() && apiSeries.isEmpty()) {
-                    _homeError.value = "Nessun risultato. Controlla connessione o API key."
+                    _homeError.value = "Nessun risultato. Controlla la connessione a Internet."
                 }
                 _homeLoaded.value = true
             } catch (e: Exception) {
@@ -457,7 +446,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             var targetItem = item
-            if (item.slug == "tmdb_home_item" && _selectedProvider.value != "Cinezo" && _selectedProvider.value != "MostraGuarda") {
+            if (Scraper.isCatalogItem(item) && _selectedProvider.value != "Cinezo" && _selectedProvider.value != "MostraGuarda") {
                 _isLoadingDetails.value = true
                 try {
                     val searchRes = when (_selectedProvider.value) {
@@ -638,7 +627,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             var target = item
             val provider = _selectedProvider.value
-            if (item.slug == "tmdb_home_item" && provider != "Cinezo" && provider != "MostraGuarda") {
+            if (Scraper.isCatalogItem(item) && provider != "Cinezo" && provider != "MostraGuarda") {
                 target = runCatching {
                     val list = when (provider) {
                         "StreamingCommunity" -> Scraper.searchStreamingCommunity(item.name)

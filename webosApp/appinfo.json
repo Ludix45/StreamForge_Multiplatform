@@ -1,6 +1,6 @@
 {
   "id": "com.streamforge.webos",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "vendor": "StreamForge",
   "type": "web",
   "main": "index.html",

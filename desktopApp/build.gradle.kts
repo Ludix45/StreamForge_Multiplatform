@@ -6,6 +6,7 @@ plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.compose.multiplatform)
     alias(libs.plugins.kotlin.compose)
+    id("ir.mahozad.vlc-setup") version "0.1.0"
 }
 
 // One of the desktop-only dependencies (coil3 and/or vlcj's transitive deps) pulls in
@@ -77,7 +78,6 @@ compose.desktop {
         
         // Inject secrets into the Desktop app
         val sentryDsn = project.findProperty("SENTRY_DSN") ?: System.getenv("SENTRY_DSN") ?: ""
-        val tmdbApiKey = project.findProperty("TMDB_API_KEY") ?: System.getenv("TMDB_API_KEY") ?: ""
         val updateChannel = System.getenv("UPDATE_CHANNEL") ?: project.findProperty("UPDATE_CHANNEL")?.toString() ?: "stable"
         
         // Some Windows GPU/driver combinations render corrupt Skiko frames (white/black tiles).
@@ -86,23 +86,20 @@ compose.desktop {
             "-Dskiko.renderApi=SOFTWARE",
             "-Dsun.java2d.d3d=false",
             "-Dsun.java2d.opengl=false",
+            "--add-opens=java.base/java.nio=ALL-UNNAMED",
             "-DSENTRY_DSN=$sentryDsn",
-            "-DTMDB_API_KEY=$tmdbApiKey",
             "-DUPDATE_CHANNEL=$updateChannel",
-            "-DAPP_VERSION=1.4.3"
+            "-DAPP_VERSION=1.4.4"
         )
 
         nativeDistributions {
             // Gradle builds the package format supported by the current host OS.
             targetFormats(TargetFormat.Msi, TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.Dmg)
             packageName = "StreamForge"
-            packageVersion = "1.4.3"
+            packageVersion = "1.4.4"
             vendor = "StreamForge"
             description = "Desktop companion for StreamForge playback sources"
-            val packagingDir = project.file("packagingDir")
-            if (packagingDir.exists()) {
-                appResourcesRootDir.set(packagingDir)
-            }
+            appResourcesRootDir.set(project.file("vlc-assets"))
 
 
 
@@ -126,3 +123,22 @@ compose.desktop {
         }
     }
 }
+
+// Bundle LibVLC with every platform package so the embedded player works
+// without requiring VLC or mpv to be installed on the user's machine.
+vlcSetup {
+    vlcVersion.set("3.0.21")
+    shouldCompressVlcFiles.set(false)
+    shouldIncludeAllVlcFiles.set(true)
+    pathToCopyVlcLinuxFilesTo.set(project.file("vlc-assets/linux"))
+    pathToCopyVlcWindowsFilesTo.set(project.file("vlc-assets/windows"))
+    pathToCopyVlcMacosFilesTo.set(project.file("vlc-assets/macos"))
+}
+
+tasks.matching { it.name == "prepareAppResources" || it.name == "desktopProcessResources" }.configureEach {
+    dependsOn("vlcSetup")
+}
+tasks.matching { it.name.startsWith("vlc") }.configureEach {
+    notCompatibleWithConfigurationCache("vlc-setup plugin accesses the project at execution time")
+}
+

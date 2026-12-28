@@ -26,34 +26,34 @@ StreamForge leverages advanced scraping technology and a robust playback engine 
 ### 📥 Download
 
 <!-- START_RELEASE_MSI -->
-[![Download Windows Installer](https://img.shields.io/badge/Download-Windows%20.MSI-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/desktop-v1.4.3/StreamForge-Desktop-1.4.3.msi)
+[![Download Windows Installer](https://img.shields.io/badge/Download-Windows%20.MSI-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/desktop-v1.4.4/StreamForge-Desktop-1.4.4.msi)
 <!-- END_RELEASE_MSI -->
 
 <!-- START_RELEASE_APK -->
-[![Download Android APK](https://img.shields.io/badge/Download-Android%20.APK-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/android-v1.4.4/StreamForge-Android-1.4.4.apk)
+[![Download Android APK](https://img.shields.io/badge/Download-Android%20.APK-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/android-v1.4.5/StreamForge-Android-1.4.5.apk)
 <!-- END_RELEASE_APK -->
 
 <!-- START_RELEASE_TV_APK -->
-[![Download Android TV APK](https://img.shields.io/badge/Download-Android%20TV%20.APK-3DDC84?style=for-the-badge&logo=androidtv&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/tv-v1.0.3/StreamForge-TV-1.0.3.apk)
+[![Download Android TV APK](https://img.shields.io/badge/Download-Android%20TV%20.APK-3DDC84?style=for-the-badge&logo=androidtv&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/tv-v1.0.4/StreamForge-TV-1.0.4.apk)
 <!-- END_RELEASE_TV_APK -->
 
 <!-- START_RELEASE_DEB -->
-[![Download Linux DEB](https://img.shields.io/badge/Download-Linux%20.DEB-A81D33?style=for-the-badge&logo=debian&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/desktop-v1.4.3/StreamForge-Desktop-1.4.3.deb)
+[![Download Linux DEB](https://img.shields.io/badge/Download-Linux%20.DEB-A81D33?style=for-the-badge&logo=debian&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/desktop-v1.4.4/StreamForge-Desktop-1.4.4.deb)
 <!-- END_RELEASE_DEB -->
 
 <!-- START_RELEASE_RPM -->
-[![Download Linux RPM](https://img.shields.io/badge/Download-Linux%20.RPM-EE0000?style=for-the-badge&logo=redhat&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/desktop-v1.4.3/StreamForge-Desktop-1.4.3.rpm)
+[![Download Linux RPM](https://img.shields.io/badge/Download-Linux%20.RPM-EE0000?style=for-the-badge&logo=redhat&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/desktop-v1.4.4/StreamForge-Desktop-1.4.4.rpm)
 <!-- END_RELEASE_RPM -->
 
 <!-- START_RELEASE_ARCH -->
-[![Download Arch Linux Package](https://img.shields.io/badge/Download-Arch%20.pkg.tar.zst-1793D1?style=for-the-badge&logo=archlinux&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/desktop-v1.4.3/StreamForge-Desktop-1.4.3.pkg.tar.zst)
+[![Download Arch Linux Package](https://img.shields.io/badge/Download-Arch%20.pkg.tar.zst-1793D1?style=for-the-badge&logo=archlinux&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/desktop-v1.4.4/StreamForge-Desktop-1.4.4.pkg.tar.zst)
 <!-- END_RELEASE_ARCH -->
 
 <!-- START_RELEASE_WEBOS -->
-[![Download LG webOS IPK](https://img.shields.io/badge/Download-LG%20webOS%20.IPK-A50034?style=for-the-badge&logo=lg&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/webos-v1.0.3/com.streamforge.webos_1.0.3_all.ipk)
+[![Download LG webOS IPK](https://img.shields.io/badge/Download-LG%20webOS%20.IPK-A50034?style=for-the-badge&logo=lg&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/webos-v1.0.4/com.streamforge.webos_1.0.4_all.ipk)
 <!-- END_RELEASE_WEBOS -->
 
-**Linux quick install:** `sudo apt install ./StreamForge-Desktop-1.4.3.deb` (Debian/Ubuntu), `sudo dnf install ./StreamForge-Desktop-1.4.3.rpm` (Fedora/RHEL/openSUSE), `sudo pacman -U StreamForge-Desktop-1.4.3.pkg.tar.zst` (Arch/Manjaro).
+**Linux quick install:** `sudo apt install ./StreamForge-Desktop-1.4.4.deb` (Debian/Ubuntu), `sudo dnf install ./StreamForge-Desktop-1.4.4.rpm` (Fedora/RHEL/openSUSE), `sudo pacman -U StreamForge-Desktop-1.4.4.pkg.tar.zst` (Arch/Manjaro).
 
 *All downloads are also available on the [Releases](https://github.com/Ludix45/StreamForge_Multiplatform/releases) page.*
 
@@ -64,7 +64,7 @@ StreamForge leverages advanced scraping technology and a robust playback engine 
 - **🔍 Unified Multi-Provider Search**: Scrapes and aggregates results from multiple providers including StreamingCommunity, AnimeUnity, AnimeWorld, EuroStreaming, and Cinezo.
 - **📈 Smart Ranking**: Integrated scoring system that prioritizes the most relevant search results.
 - **📽️ Professional Playback**: Embedded media player powered by LibVLC/vlcj for maximum stability and format support (HLS/DASH).
-- **🏷️ Metadata Enrichment**: Automatically fetches posters, summaries, and trending data using the **TMDB (The Movie Database)** API.
+- **🏷️ Metadata Enrichment**: Fetches posters, summaries, seasons, episodes and trending rows from the **public keyless Cinemeta catalog** — no TMDB API key needed.
 - **🔐 Advanced Decryption**: Custom-built handlers for AES-CBC, PBKDF2, and XOR protected streaming payloads.
 - **📱 Responsive UI**: A beautiful Material 3 interface that adapts perfectly to both desktop windows and mobile screens.
 - **🌐 Dual Language Support**: Optimized for both Italian and English sources.
@@ -128,10 +128,10 @@ To build the Android APK:
 
 ## ⚙️ Configuration
 
-The project uses a `.env` file for keys. Copy `.env.example` to `.env` and configure:
+No API keys are required for the catalog or playback: StreamForge uses the public keyless Cinemeta catalog. Copy `.env.example` to `.env` only if you want to configure optional services:
 
-- `GEMINI_API_KEY`: Required for AI-powered features.
-- `TMDB_API_KEY`: Used for metadata enrichment.
+- `SENTRY_DSN`: Optional error reporting.
+- `UPDATE_CHANNEL`: Optional update channel (`stable` or `test`).
 
 ---
 

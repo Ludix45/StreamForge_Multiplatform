@@ -855,8 +855,6 @@ private fun TvSettingsScreen(viewModel: MainViewModel) {
 /* ==========================================================================================
    TV PLAYER (MEDIA3 EXOPLAYER WITH D-PAD REMOTE CONTROLS)
    ========================================================================================== */
-@OptIn(UnstableApi::class)
-@Composable
 private fun formatTvTime(ms: Long): String {
     val total = (ms / 1000L).coerceAtLeast(0L)
     val h = total / 3600
@@ -866,6 +864,8 @@ private fun formatTvTime(ms: Long): String {
     else String.format(java.util.Locale.US, "%02d:%02d", m, sec)
 }
 
+@OptIn(UnstableApi::class)
+@Composable
 private fun TvPlayerScreen(viewModel: MainViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
     val streamUrl by viewModel.activeStreamUrl.collectAsStateWithLifecycle()

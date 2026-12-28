@@ -78,6 +78,9 @@ fun AppUpdateOverlay(onDismiss: () -> Unit) {
         }
     }
 
+    // Il controllo avviene in background: la schermata compare solo se c'è davvero un aggiornamento.
+    if (phase == UpdatePhase.CHECKING) return
+
     Box(
         modifier = Modifier
             .fillMaxSize()

@@ -1,7 +1,7 @@
 (function () {
   var REPO = "Ludix45/StreamForge_Multiplatform";
   var RELEASES_URL = "https://api.github.com/repos/" + REPO + "/releases?per_page=50";
-  var CURRENT_VERSION = "1.0.1";
+  var CURRENT_VERSION = "1.0.2";
 
   function extractVersion(raw) {
     var m = String(raw || "").match(/(\d+(?:\.\d+)+)/);

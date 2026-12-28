@@ -16,4 +16,7 @@ interface HistoryDao {
 
     @Query("SELECT * FROM viewing_history ORDER BY timestamp DESC LIMIT 5")
     suspend fun getRecent(): List<HistoryItem>
+
+    @Query("SELECT * FROM viewing_history ORDER BY timestamp DESC LIMIT :limit")
+    suspend fun getRecent(limit: Int): List<HistoryItem>
 }

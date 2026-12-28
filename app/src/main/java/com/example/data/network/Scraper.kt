@@ -4,6 +4,7 @@ import android.net.Uri
 import android.util.Log
 import com.example.data.model.Episode
 import com.example.data.model.MediaItem
+import com.example.data.model.RecommendationSeed
 import com.example.data.model.Season
 import com.example.data.model.VideoParams
 import kotlinx.coroutines.Dispatchers
@@ -1261,6 +1262,104 @@ object Scraper {
             Log.e(TAG, "getRecommendations error (TMDB)", e)
         }
         results
+    }
+
+    private fun parseTmdbMediaArray(arr: JSONArray, forcedType: String? = null): List<MediaItem> {
+        val results = mutableListOf<MediaItem>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optLong("id")
+            if (id == 0L) continue
+            val type = forcedType ?: if (obj.optString("media_type") == "tv" || obj.optString("first_air_date").isNotBlank()) "tv" else "movie"
+            val title = obj.optString("title").takeIf { it.isNotBlank() } ?: obj.optString("name")
+            if (title.isBlank()) continue
+            val posterPath = obj.optString("poster_path")
+            val backdropPath = obj.optString("backdrop_path")
+            val overview = obj.optString("overview").takeIf { it.isNotBlank() && it != "null" }
+            val rating = obj.optDouble("vote_average", 0.0).takeIf { it > 0.0 }
+            val releaseDate = obj.optString("release_date").takeIf { it.isNotBlank() } ?: obj.optString("first_air_date")
+            val year = releaseDate.split("-").firstOrNull() ?: ""
+            results.add(MediaItem(
+                id = id,
+                name = title,
+                type = type,
+                slug = "tmdb_home_item",
+                posterUrl = if (posterPath.isNotBlank() && posterPath != "null") "https://image.tmdb.org/t/p/w500$posterPath" else null,
+                year = year,
+                providerLanguage = defaultProviderLanguage,
+                overview = overview,
+                backdropUrl = if (backdropPath.isNotBlank() && backdropPath != "null") "https://image.tmdb.org/t/p/w1280$backdropPath" else null,
+                voteAverage = rating
+            ))
+        }
+        return results
+    }
+
+    private fun cleanSearchTitle(name: String): String = name
+        .replace(Regex("""\(\d{4}\)"""), "")
+        .replace(Regex("""\[.*?\]"""), "")
+        .replace(Regex("""\s+-\s+.*$"""), "")
+        .trim()
+
+    private suspend fun recommendationsForSeed(seed: RecommendationSeed): List<MediaItem> {
+        val clean = cleanSearchTitle(seed.name)
+        if (clean.isBlank() || tmdbApiKey.isBlank()) return emptyList()
+        val type = if (seed.isMovie) "movie" else "tv"
+        val query = URLEncoder.encode(clean, "UTF-8")
+        val lang = apiLanguage.ifBlank { "it-IT" }
+        return try {
+            val searchJson = HttpClient.get("https://api.themoviedb.org/3/search/$type?api_key=$tmdbApiKey&query=$query&language=$lang")
+            val searchResults = JSONObject(searchJson).optJSONArray("results") ?: return emptyList()
+            if (searchResults.length() == 0) return emptyList()
+            val tmdbId = searchResults.getJSONObject(0).optLong("id")
+            if (tmdbId == 0L) return emptyList()
+            val recJson = HttpClient.get("https://api.themoviedb.org/3/$type/$tmdbId/recommendations?api_key=$tmdbApiKey&language=$lang")
+            val arr = JSONObject(recJson).optJSONArray("results") ?: return emptyList()
+            parseTmdbMediaArray(arr, type).take(20)
+        } catch (e: Exception) {
+            Log.e(TAG, "Personalized recommendations failed for ${seed.name}", e)
+            emptyList()
+        }
+    }
+
+    /**
+     * Costruisce consigli coerenti con la cronologia dell'utente: ogni titolo visto
+     * (film o serie) viene risolto su TMDB per nome e i relativi consigli vengono
+     * aggregati, pesati per frequenza/rating e ripuliti dai titoli già visti.
+     */
+    suspend fun getRecommendationsForProfile(
+        seeds: List<RecommendationSeed>,
+        limit: Int = 24,
+        excludeNames: Set<String> = emptySet()
+    ): List<MediaItem> = withContext(Dispatchers.IO) {
+        if (seeds.isEmpty() || tmdbApiKey.isBlank()) return@withContext emptyList()
+        val distinctSeeds = seeds
+            .filter { it.name.isNotBlank() }
+            .distinctBy { it.name.lowercase().trim() + "_" + it.isMovie }
+            .take(8)
+        val batches = distinctSeeds.map { seed ->
+            async { recommendationsForSeed(seed) }
+        }.awaitAll()
+        val excluded = excludeNames.map { it.lowercase().trim() }.toSet()
+        val aggregated = LinkedHashMap<Long, Pair<MediaItem, Double>>()
+        batches.forEach { batch ->
+            batch.forEach { item ->
+                val key = item.name.lowercase().trim()
+                if (key in excluded) return@forEach
+                val weight = 1.0 + ((item.voteAverage ?: 0.0) / 10.0)
+                val existing = aggregated[item.id]
+                aggregated[item.id] = if (existing == null) {
+                    item to weight
+                } else {
+                    existing.first to (existing.second + weight + 0.75)
+                }
+            }
+        }
+        aggregated.values
+            .sortedWith(compareByDescending<Pair<MediaItem, Double>> { it.second }
+                .thenByDescending { it.first.voteAverage ?: 0.0 })
+            .map { it.first }
+            .take(limit)
     }
 
     suspend fun searchMostraGuarda(query: String): List<MediaItem> = searchCinezo(query)

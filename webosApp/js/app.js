@@ -20,7 +20,12 @@
     overlayTimer: null,
     toastTimer: null,
     updateInfo: null,
-    updateState: null
+    updateState: null,
+    splashVisible: true,
+    recommended: [],
+    playerSheetOpen: false,
+    playerRecs: [],
+    playerRecsLoading: false
   };
 
   function defaultState() {
@@ -100,18 +105,35 @@
     saveState();
   }
 
+  function profileSeeds() {
+    return state.continueWatching.concat(state.favorites)
+      .filter(function (x) { return x && x.title; })
+      .slice(0, 8);
+  }
+
   function loadHome() {
     var cfg = { lang: state.lang, tmdbKey: state.tmdbKey, serverUrl: state.serverUrl };
-    Promise.all([
+    var mainPromise = Promise.all([
       window.SF_API.getTrending(cfg, "movie").catch(function () { return []; }),
       window.SF_API.getTrending(cfg, "tv").catch(function () { return []; }),
       window.SF_API.getGenre(cfg, 28).catch(function () { return []; }),
       window.SF_API.getGenre(cfg, 35).catch(function () { return []; })
-    ]).then(function (res) {
+    ]);
+    var recPromise = window.SF_API.getRecommendations(cfg, profileSeeds(), 24).catch(function () { return []; });
+    Promise.all([mainPromise, recPromise]).then(function (results) {
+      var res = results[0];
       runtime.movies = res[0];
       runtime.series = res[1];
       runtime.action = res[2];
       runtime.comedy = res[3];
+      var seen = {};
+      state.continueWatching.concat(state.favorites).forEach(function (x) {
+        if (x && x.title) seen[String(x.title).toLowerCase().trim()] = true;
+      });
+      runtime.recommended = (results[1] || []).filter(function (x) {
+        return !seen[String(x.title || "").toLowerCase().trim()];
+      });
+      runtime.splashVisible = false;
       render();
     });
   }
@@ -137,9 +159,40 @@
     runtime.playerItem = item || null;
     runtime.playerZoomed = false;
     runtime.overlayVisible = true;
+    runtime.playerSheetOpen = false;
+    runtime.playerRecs = [];
+    runtime.playerRecsLoading = false;
+    if (item && (item.type === "movie" || item.type === "film")) {
+      runtime.playerRecsLoading = true;
+      var cfg = { lang: state.lang, tmdbKey: state.tmdbKey, serverUrl: state.serverUrl };
+      var seeds = [item].concat(profileSeeds());
+      window.SF_API.getRecommendations(cfg, seeds, 18).then(function (recs) {
+        runtime.playerRecs = (recs || []).filter(function (x) {
+          return String(x.title).toLowerCase() !== String(item.title || "").toLowerCase();
+        });
+        runtime.playerRecsLoading = false;
+        if (runtime.screen === "player" && runtime.playerSheetOpen) renderPlayerRefresh();
+      }).catch(function () {
+        runtime.playerRecsLoading = false;
+        if (runtime.screen === "player" && runtime.playerSheetOpen) renderPlayerRefresh();
+      });
+    }
     runtime.screen = "player";
     render();
     scheduleHideOverlay();
+  }
+
+  function renderPlayerRefresh() {
+    if (runtime.screen !== "player") return;
+    var v = document.getElementById("sf-video");
+    var cur = v ? v.currentTime : 0;
+    var paused = v ? v.paused : false;
+    render();
+    var nv = document.getElementById("sf-video");
+    if (nv) {
+      nv.currentTime = cur;
+      if (!paused) { try { nv.play(); } catch (e) {} }
+    }
   }
 
   function scheduleHideOverlay() {
@@ -171,7 +224,7 @@
   }
 
   function findItemById(id) {
-    var pools = [runtime.movies, runtime.series, runtime.action, runtime.comedy, runtime.searchResults, state.favorites, state.continueWatching];
+    var pools = [runtime.movies, runtime.series, runtime.action, runtime.comedy, runtime.recommended, runtime.playerRecs, runtime.searchResults, state.favorites, state.continueWatching];
     for (var i = 0; i < pools.length; i++) {
       var hit = pools[i].find(function (x) { return String(x.id) === String(id); });
       if (hit) return hit;
@@ -225,6 +278,10 @@
     if (state.continueWatching.length) {
       html += '<section class="section"><h2 class="section-title">' + esc(s.continueWatching) + '</h2><div class="row-scroll">' +
         state.continueWatching.map(function (c) { return cardHtml(c, true); }).join("") + '</div></section>';
+    }
+    if (runtime.recommended.length) {
+      html += '<section class="section"><h2 class="section-title">' + esc(s.recommendedForYou) + '</h2><div class="row-scroll">' +
+        runtime.recommended.map(function (m) { return cardHtml(m, false); }).join("") + '</div></section>';
     }
     if (runtime.series.length) {
       html += '<section class="section"><h2 class="section-title">' + esc(s.trendingSeries) + '</h2><div class="row-scroll">' +
@@ -340,8 +397,56 @@
     return html;
   }
 
+  function renderSplash() {
+    return '<div class="splash-screen">' +
+      '<div class="splash-logo"><img src="icon.png" alt="StreamForge"></div>' +
+      '<div class="splash-title">STREAMFORGE</div>' +
+      '<div class="splash-sub">LG webOS</div>' +
+      '<div class="splash-bar"><div class="splash-bar-fill"></div></div>' +
+      '<div class="splash-text">' + esc(t().loading) + '</div>' +
+      '</div>';
+  }
+
   function renderPlayer() {
     var s = t();
+    var item = runtime.playerItem;
+    var isMovie = !!(item && (item.type === "movie" || item.type === "film"));
+    var sheetLabel = isMovie ? s.recommendedForYou : s.episodes;
+    var sheetHtml = "";
+    if (runtime.playerSheetOpen) {
+      var body = "";
+      if (isMovie) {
+        if (runtime.playerRecsLoading) {
+          body = '<div class="player-sheet-empty">' + esc(s.loading) + '</div>';
+        } else if (!runtime.playerRecs.length) {
+          body = '<div class="player-sheet-empty">' + esc(s.noResults) + '</div>';
+        } else {
+          body = '<div class="player-sheet-grid">' + runtime.playerRecs.map(function (rec) {
+            return '<button class="sheet-card focusable" data-rec-id="' + esc(rec.id) + '">' +
+              (rec.posterUrl ? '<img src="' + esc(rec.posterUrl) + '" alt="">' : '<div class="sheet-card-fallback">SF</div>') +
+              '<div class="sheet-card-title">' + esc(rec.title) + '</div></button>';
+          }).join("") + '</div>';
+        }
+      } else {
+        var epsHtml = "";
+        (item && item.seasons ? item.seasons : []).forEach(function (sn) {
+          var eps = sn.episodes || [];
+          if (!eps.length) return;
+          epsHtml += '<div class="sheet-season">' + esc(sn.name || ("Season " + sn.number)) + '</div>';
+          eps.forEach(function (ep) {
+            epsHtml += '<button class="episode-row focusable" data-sheet-ep="' + esc(ep.playback_url || "") + '" data-sheet-ep-title="' + esc(item.title + " · S" + sn.number + "E" + ep.number) + '">' +
+              '<span class="episode-num">E' + esc(ep.number) + '</span>' +
+              '<span style="flex:1;font-size:19px;font-weight:600">' + esc(ep.name) + '</span>' +
+              '<span style="color:#FF6D00">▶</span></button>';
+          });
+        });
+        body = epsHtml || '<div class="player-sheet-empty">' + esc(s.noEpisodes) + '</div>';
+      }
+      sheetHtml = '<div class="player-sheet">' +
+        '<div class="player-sheet-head"><h2>' + esc(sheetLabel) + '</h2>' +
+        '<button id="pl-sheet-close" class="btn focusable">' + esc(s.close) + '</button></div>' +
+        '<div class="player-sheet-body">' + body + '</div></div>';
+    }
     return '<div class="player-root">' +
       '<video id="sf-video" class="player-video ' + (runtime.playerZoomed ? "zoomed" : "") + '" src="' + esc(runtime.playerUrl) + '" autoplay playsinline></video>' +
       '<div id="player-overlay" class="player-overlay ' + (runtime.overlayVisible ? "" : "hidden") + '">' +
@@ -351,10 +456,11 @@
       '<button id="pl-toggle" class="btn btn-primary focusable">❚❚</button>' +
       '<button id="pl-rw" class="btn focusable">↺ -10s</button>' +
       '<button id="pl-ff" class="btn focusable">↻ +10s</button>' +
+      '<button id="pl-sheet" class="btn focusable">☰ ' + esc(sheetLabel) + '</button>' +
       '<button id="pl-zoom" class="btn focusable">' + esc(runtime.playerZoomed ? s.zoomFill : s.zoomFit) + '</button>' +
       '<span id="pl-time" class="player-time">00:00 / 00:00</span>' +
       '<span class="player-title">' + esc(runtime.playerTitle) + '</span>' +
-      '</div></div></div>';
+      '</div></div>' + sheetHtml + '</div>';
   }
 
   function renderUpdate() {
@@ -396,7 +502,7 @@
     runtime.updateState = null;
     runtime.screen = "main";
     render();
-    loadHome();
+    if (!runtime.movies.length && !runtime.series.length) loadHome();
   }
 
   function startWebosUpdate() {
@@ -419,6 +525,10 @@
       root.innerHTML = renderUpdate();
       wireEvents();
       focusFirst();
+      return;
+    }
+    if (runtime.splashVisible) {
+      root.innerHTML = renderSplash();
       return;
     }
     if (runtime.screen === "player") {
@@ -479,6 +589,32 @@
       this.textContent = runtime.playerZoomed ? t().zoomFill : t().zoomFit;
       scheduleHideOverlay();
     };
+    var sheetBtn = document.getElementById("pl-sheet");
+    if (sheetBtn) sheetBtn.onclick = function () {
+      runtime.playerSheetOpen = !runtime.playerSheetOpen;
+      renderPlayerRefresh();
+    };
+    var sheetClose = document.getElementById("pl-sheet-close");
+    if (sheetClose) sheetClose.onclick = function () {
+      runtime.playerSheetOpen = false;
+      renderPlayerRefresh();
+    };
+    document.querySelectorAll("[data-rec-id]").forEach(function (el) {
+      el.onclick = function () {
+        var rec = findItemById(el.getAttribute("data-rec-id"));
+        runtime.playerSheetOpen = false;
+        if (rec) openDetails(rec);
+      };
+    });
+    document.querySelectorAll("[data-sheet-ep]").forEach(function (el) {
+      el.onclick = function () {
+        var url = el.getAttribute("data-sheet-ep");
+        var title = el.getAttribute("data-sheet-ep-title");
+        runtime.playerSheetOpen = false;
+        if (url) openPlayer(url, title, runtime.playerItem);
+        else promptDirectPlay(title, runtime.playerItem);
+      };
+    });
     document.querySelector('[data-action="back"]').onclick = goBack;
     focusFirst();
   }
@@ -672,25 +808,19 @@
   });
 
   function beginUpdateCheck() {
-    runtime.screen = "update";
-    runtime.updateState = { phase: "checking" };
+    // Load the Home subito (splash con logo e barra) enquanto il controllo
+    // aggiornamenti gira in background e compare solo se c'è una nuova versione.
     render();
-    if (!window.SF_UPDATE) {
-      dismissUpdate();
-      return;
-    }
+    loadHome();
+    if (!window.SF_UPDATE) return;
     window.SF_UPDATE.check().then(function (info) {
-      if (runtime.screen !== "update") return;
       if (info) {
         runtime.updateInfo = info;
         runtime.updateState = { phase: "available" };
+        runtime.screen = "update";
         render();
-      } else {
-        dismissUpdate();
       }
-    }).catch(function () {
-      if (runtime.screen === "update") dismissUpdate();
-    });
+    }).catch(function () {});
   }
 
   beginUpdateCheck();

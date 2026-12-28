@@ -10,6 +10,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,6 +45,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -61,12 +63,14 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.data.database.ContinueWatchingItem
 import com.example.data.database.FavoriteItem
 import com.example.data.model.Episode
 import com.example.data.model.MediaItem
 import com.example.data.network.DomainManager
 import com.example.ui.*
+import com.example.ui.screens.AppSplashScreen
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.MainViewModel
 import com.example.update.AppUpdater
@@ -102,6 +106,18 @@ fun StreamForgeTvApp(viewModel: MainViewModel) {
     var currentScreen by remember { mutableStateOf(TvScreen.MAIN) }
     var showUpdateGate by remember { mutableStateOf(true) }
     val activeStreamUrl by viewModel.activeStreamUrl.collectAsStateWithLifecycle()
+    val isHomeLoading by viewModel.isHomeLoading.collectAsStateWithLifecycle()
+    var showSplash by remember { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        viewModel.loadHomeData()
+    }
+    LaunchedEffect(isHomeLoading) {
+        if (!isHomeLoading) {
+            delay(250)
+            showSplash = false
+        }
+    }
 
     LaunchedEffect(activeStreamUrl) {
         if (!activeStreamUrl.isNullOrBlank()) {
@@ -121,9 +137,7 @@ fun StreamForgeTvApp(viewModel: MainViewModel) {
     }
 
     CompositionLocalProvider(LocalStreamForgeStrings provides strings) {
-        if (showUpdateGate) {
-            TvUpdateOverlay(onDismiss = { showUpdateGate = false })
-        } else {
+        Box(modifier = Modifier.fillMaxSize()) {
         when (currentScreen) {
             TvScreen.PLAYER -> TvPlayerScreen(
                 viewModel = viewModel,
@@ -175,6 +189,12 @@ fun StreamForgeTvApp(viewModel: MainViewModel) {
                     }
                 }
             }
+        }
+        if (showUpdateGate) {
+            TvUpdateOverlay(onDismiss = { showUpdateGate = false })
+        }
+        if (showSplash) {
+            AppSplashScreen()
         }
         }
     }
@@ -231,9 +251,16 @@ private fun TvNavRail(active: TvTab, onSelect: (TvTab) -> Unit) {
             .padding(horizontal = 16.dp, vertical = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
-            Text("STREAM", color = SoftWhite, fontWeight = FontWeight.Bold, fontSize = 20.sp, letterSpacing = 1.sp)
-            Text("FORGE TV", color = ForgeOrange, fontWeight = FontWeight.Bold, fontSize = 13.sp, letterSpacing = 2.sp)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Image(
+                painter = painterResource(id = R.drawable.streamforge_logo),
+                contentDescription = "StreamForge TV",
+                modifier = Modifier.size(46.dp).clip(CircleShape).border(1.5.dp, ForgeOrange, CircleShape)
+            )
+            Column {
+                Text("STREAM", color = SoftWhite, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, letterSpacing = 1.sp)
+                Text("FORGE TV", color = ForgeOrange, fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 2.sp)
+            }
         }
         Spacer(Modifier.height(16.dp))
 
@@ -808,9 +835,16 @@ private fun TvPlayerScreen(viewModel: MainViewModel, onBack: () -> Unit) {
     val activeItem by viewModel.selectedMediaItem.collectAsStateWithLifecycle()
     val provider by viewModel.selectedProvider.collectAsStateWithLifecycle()
     val subLang by viewModel.subtitleLanguage.collectAsStateWithLifecycle()
+    val currentEpisode by viewModel.currentPlayingEpisode.collectAsStateWithLifecycle()
+    val currentEpisodeNumber = currentEpisode?.number
+    val episodes by viewModel.episodes.collectAsStateWithLifecycle()
+    val seasons by viewModel.seasons.collectAsStateWithLifecycle()
+    val selectedSeasonNumber by viewModel.selectedSeasonNumber.collectAsStateWithLifecycle()
+    val playerRecommendations by viewModel.playerRecommendations.collectAsStateWithLifecycle()
 
     var showControls by remember { mutableStateOf(true) }
     var isZoomed by remember { mutableStateOf(false) }
+    var showSheet by remember { mutableStateOf(false) }
 
     val exoPlayer = remember {
         val dataSourceFactory = DefaultHttpDataSource.Factory()
@@ -938,6 +972,11 @@ private fun TvPlayerScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                 if (hasNext) {
                     TvPillButton(s.player_next, Icons.Default.SkipNext, primary = false) { viewModel.playNextEpisode() }
                 }
+                TvPillButton(
+                    if (activeItem?.isMovie == true) s.recommended_for_you else s.details_episodes,
+                    Icons.Default.PlaylistPlay,
+                    primary = false
+                ) { showSheet = true }
                 TvPillButton(if (isZoomed) "Fill" else "Fit", Icons.Default.ZoomOutMap, primary = false) { isZoomed = !isZoomed }
                 if (provider == "StreamingCommunity") {
                     val nextLang = if ((activeItem?.providerLanguage ?: "it") == "it") "en" else "it"
@@ -947,6 +986,112 @@ private fun TvPlayerScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                 }
                 Spacer(Modifier.weight(1f))
                 Text(activeItem?.name.orEmpty(), color = SoftWhite, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+
+        if (showSheet) {
+            BackHandler { showSheet = false }
+            val sheetFocus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { runCatching { sheetFocus.requestFocus() } }
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.72f)
+                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                    .background(DarkSurface)
+                    .border(1.dp, SubtleBorder, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                    .padding(horizontal = 40.dp, vertical = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text(
+                            if (activeItem?.isMovie == true) s.recommended_for_you else s.details_episodes,
+                            color = SoftWhite,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        activeItem?.let {
+                            Text(it.name, color = SteelGrey, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (activeItem?.isMovie != true && seasons.size > 1) {
+                            seasons.forEach { season ->
+                                val active = season.number == (selectedSeasonNumber ?: seasons.first().number)
+                                TvPillButton("S${season.number}", null, primary = active) { viewModel.selectSeason(season.number) }
+                            }
+                        }
+                        TvPillButton(s.back, Icons.Default.Close, primary = false, modifier = Modifier.focusRequester(sheetFocus)) { showSheet = false }
+                    }
+                }
+
+                if (activeItem?.isMovie == true) {
+                    if (playerRecommendations.isEmpty()) {
+                        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = ForgeOrange)
+                        }
+                    } else {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            items(playerRecommendations, key = { it.id }) { rec ->
+                                TvFocusSurface(
+                                    onClick = {
+                                        showSheet = false
+                                        viewModel.playRecommendedMovie(rec)
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.width(150.dp).height(260.dp)
+                                ) {
+                                    Box(Modifier.fillMaxSize()) {
+                                        AsyncImage(model = rec.posterUrl, contentDescription = rec.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f)))).padding(8.dp)) {
+                                            Text(rec.name, color = SoftWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val list = episodes
+                    if (list.isEmpty()) {
+                        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                            Text("Nessun episodio caricato", color = SteelGrey, fontSize = 16.sp)
+                        }
+                    } else {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().weight(1f)) {
+                            items(list, key = { it.id }) { ep ->
+                                val isCurrent = ep.number == currentEpisodeNumber
+                                TvFocusSurface(
+                                    onClick = {
+                                        showSheet = false
+                                        activeItem?.let { viewModel.playEpisode(it, selectedSeasonNumber ?: 1, ep) }
+                                    },
+                                    containerColor = if (isCurrent) AccentTint else DarkSurfaceVariant,
+                                    borderColor = if (isCurrent) AccentBorder else SubtleBorder,
+                                    modifier = Modifier.fillMaxWidth().height(58.dp),
+                                    scaleOnFocus = 1.015f
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        Text("E${ep.number}", color = ForgeOrange, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                        Text(ep.name, color = SoftWhite, fontSize = 15.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Icon(Icons.Default.PlayArrow, null, tint = ForgeOrange)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1007,6 +1152,9 @@ private fun TvUpdateOverlay(onDismiss: () -> Unit) {
             }
         }
     }
+
+    // Controllo in background: la schermata TV appare solo quando esiste un aggiornamento.
+    if (phase == TvUpdatePhase.CHECKING) return
 
     Box(
         modifier = Modifier.fillMaxSize().background(DarkBackground).padding(48.dp),

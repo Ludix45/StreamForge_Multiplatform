@@ -1,6 +1,11 @@
 package com.aistudio.streamforge.desktop
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -57,12 +62,14 @@ import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.awt.SwingPanel
 import com.example.data.model.Episode
 import com.example.data.model.MediaItem
+import com.example.data.model.RecommendationSeed
 import com.example.data.model.Season
 import com.example.data.network.DomainManager
 import com.example.data.network.HttpClient
 import com.example.data.network.Scraper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -89,39 +96,27 @@ private enum class Provider(val label: String, val shortCode: String) {
     }
 }
 
-private enum class DesktopUpdatePhase { CHECKING, AVAILABLE, DOWNLOADING, READY }
+private enum class DesktopUpdatePhase { AVAILABLE, DOWNLOADING, READY }
 
 /**
- * Schermata di aggiornamento mostrata all'avvio (tema 60/30/10 Desktop).
- * Controlla la branch corrispondente e scarica l'installer in modo riprendibile.
+ * Schermata di aggiornamento mostrata solo quando esiste davvero un aggiornamento
+ * (il controllo avviene in background). Tema 60/30/10 Desktop.
  */
 @Composable
-private fun DesktopUpdateOverlay(strings: DesktopStrings, onDismiss: () -> Unit) {
+private fun DesktopUpdateOverlay(strings: DesktopStrings, update: DesktopUpdateInfo, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var phase by remember { mutableStateOf(DesktopUpdatePhase.CHECKING) }
-    var info by remember { mutableStateOf<DesktopUpdateInfo?>(null) }
+    var phase by remember { mutableStateOf(DesktopUpdatePhase.AVAILABLE) }
     var downloaded by remember { mutableStateOf(0L) }
-    var total by remember { mutableStateOf(0L) }
+    var total by remember { mutableStateOf(update.sizeBytes) }
     var installerFile by remember { mutableStateOf<java.io.File?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
-        val update = DesktopUpdater.checkForUpdate()
-        if (update == null) {
-            onDismiss()
-        } else {
-            info = update
-            total = update.sizeBytes
-            phase = DesktopUpdatePhase.AVAILABLE
-        }
-    }
-
-    fun startDownload(update: DesktopUpdateInfo) {
+    fun startDownload(target: DesktopUpdateInfo) {
         scope.launch {
             phase = DesktopUpdatePhase.DOWNLOADING
             errorMessage = null
             runCatching {
-                DesktopUpdater.downloadUpdate(update) { done, sum ->
+                DesktopUpdater.downloadUpdate(target) { done, sum ->
                     downloaded = done
                     if (sum > 0) total = sum
                 }
@@ -159,13 +154,7 @@ private fun DesktopUpdateOverlay(strings: DesktopStrings, onDismiss: () -> Unit)
             }
 
             when (phase) {
-                DesktopUpdatePhase.CHECKING -> {
-                    Text(strings.updateChecking, color = DesktopColors.TextPrimary, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
-                    CircularProgressIndicator(color = DesktopColors.Accent, strokeWidth = 3.dp)
-                }
-
                 DesktopUpdatePhase.AVAILABLE -> {
-                    val update = info ?: return@Column
                     Text(strings.updateAvailableTitle, color = DesktopColors.TextPrimary, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
                     Row(
                         modifier = Modifier
@@ -242,6 +231,66 @@ private fun desktopFormatBytes(bytes: Long): String {
     else String.format(java.util.Locale.US, "%.0f KB", bytes / 1024.0)
 }
 
+@Composable
+private fun DesktopSplashScreen(strings: DesktopStrings) {
+    val logo = remember {
+        runCatching {
+            useResource("streamforge-logo.png") { input ->
+                ImageIO.read(input)?.toComposeImageBitmap()
+            }
+        }.getOrNull()
+    }
+    val transition = rememberInfiniteTransition(label = "desktopSplash")
+    val progress by transition.animateFloat(
+        initialValue = 0.08f,
+        targetValue = 0.92f,
+        animationSpec = infiniteRepeatable(tween(1400), RepeatMode.Reverse),
+        label = "desktopSplashProgress"
+    )
+    Box(
+        modifier = Modifier.fillMaxSize().background(DesktopColors.Background),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(112.dp)
+                    .background(DesktopColors.AccentTint, CircleShape)
+                    .border(2.dp, DesktopColors.AccentBorder, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                if (logo != null) {
+                    Image(
+                        bitmap = logo,
+                        contentDescription = "StreamForge",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(88.dp).clip(CircleShape)
+                    )
+                } else {
+                    Text("SF", color = DesktopColors.Accent, fontWeight = FontWeight.ExtraBold, fontSize = 34.sp)
+                }
+            }
+            Text(
+                text = "STREAMFORGE",
+                color = DesktopColors.TextPrimary,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 28.sp,
+                letterSpacing = 2.sp
+            )
+            Text(strings.loading, color = DesktopColors.TextSecondary, style = MaterialTheme.typography.bodyMedium)
+            LinearProgressIndicator(
+                progress = { progress },
+                color = DesktopColors.Accent,
+                trackColor = DesktopColors.SurfaceVariant,
+                modifier = Modifier.width(280.dp).height(5.dp)
+            )
+        }
+    }
+}
+
 /**
  * Full-featured Compose Desktop companion matching Android's features and
  * redesigned with the mobile-app-ui-design principles (60/30/10, 8pt grid,
@@ -252,7 +301,9 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
     val scope = rememberCoroutineScope()
 
     // Persisted settings mirroring Android MainViewModel
-    var showUpdateGate by remember { mutableStateOf(true) }
+    var availableUpdate by remember { mutableStateOf<DesktopUpdateInfo?>(null) }
+    var showSplash by remember { mutableStateOf(true) }
+    var playerRecommendations by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var appLanguage by remember { mutableStateOf(DesktopLibraryStore.appLanguage()) }
     var providerLanguage by remember { mutableStateOf(DesktopLibraryStore.providerLanguage()) }
     var subtitleLanguage by remember { mutableStateOf(DesktopLibraryStore.subtitleLanguage()) }
@@ -313,6 +364,27 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
         }
     }
 
+    suspend fun personalizedRecommendations(
+        extraSeed: MediaItem? = null,
+        moviesOnly: Boolean = false
+    ): List<MediaItem> {
+        val history = DesktopLibraryStore.history()
+        val cont = DesktopLibraryStore.continueWatching()
+        val favs = DesktopLibraryStore.favorites()
+        val seeds = mutableListOf<RecommendationSeed>()
+        extraSeed?.let { seeds += RecommendationSeed(it.name, it.isMovie) }
+        history.take(12).forEach { seeds += RecommendationSeed(it.item.name, it.item.isMovie) }
+        cont.take(12).forEach { seeds += RecommendationSeed(it.item.name, it.item.isMovie) }
+        favs.take(12).forEach { seeds += RecommendationSeed(it.item.name, it.item.isMovie) }
+        val filtered = if (moviesOnly) seeds.filter { it.isMovie } else seeds
+        val exclude = (history.take(20).map { it.item.name } + cont.map { it.item.name } + favs.map { it.item.name } +
+            listOfNotNull(extraSeed?.name)).toSet()
+        if (filtered.isEmpty()) return emptyList()
+        return runCatching {
+            Scraper.getRecommendationsForProfile(filtered, 24, exclude)
+        }.getOrDefault(emptyList())
+    }
+
     fun loadHomeData() = scope.launch {
         isHomeLoading = true
         homeError = null
@@ -322,16 +394,12 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
             val seriesDef = async { runCatching { Scraper.getTrending(false) }.getOrDefault(emptyList()) }
             val actionDef = async { runCatching { Scraper.getMoviesByGenre(28) }.getOrDefault(emptyList()) }
             val comedyDef = async { runCatching { Scraper.getMoviesByGenre(35) }.getOrDefault(emptyList()) }
+            val recsDef = async { personalizedRecommendations() }
             homeMovies = moviesDef.await()
             homeSeries = seriesDef.await()
             homeAction = actionDef.await()
             homeComedy = comedyDef.await()
-
-            val history = DesktopLibraryStore.history()
-            recommended = if (history.isNotEmpty()) {
-                val base = history.first().item
-                runCatching { Scraper.getRecommendations(base.id, base.isMovie) }.getOrDefault(emptyList()).take(15)
-            } else emptyList()
+            recommended = recsDef.await().take(24)
 
             if (homeMovies.isEmpty() && homeSeries.isEmpty() && homeAction.isEmpty() && homeComedy.isEmpty()) {
                 homeError = strings.homeLoadError
@@ -342,12 +410,21 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
         isHomeLoading = false
     }
 
-    // Initialize Sentry and scraper settings once
+    // Initialize Sentry and scraper settings once; update check runs in background.
     LaunchedEffect(Unit) {
         val dsn = System.getProperty("SENTRY_DSN") ?: ""
         com.aistudio.streamforge.SentryManager.init(null, dsn)
         applyScraperSettings()
         loadHomeData()
+        val update = runCatching { DesktopUpdater.checkForUpdate() }.getOrNull()
+        if (update != null) availableUpdate = update
+    }
+
+    LaunchedEffect(isHomeLoading) {
+        if (!isHomeLoading) {
+            delay(250)
+            showSplash = false
+        }
     }
 
     fun navigateTo(newPage: DesktopPage) {
@@ -387,21 +464,41 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
     fun play(entry: LibraryEntry) = scope.launch {
         status = strings.resolvingStream
         applyScraperSettings()
-        val resolved = runCatching { resolve(entry) }.onFailure {
+        val provider = Provider.from(entry.provider)
+        var playEntry = entry
+        // TMDB home/recommendation items carry TMDB ids: resolve the real provider match
+        // before extracting the stream so playback works from Home and player suggestions.
+        if (entry.item.slug == "tmdb_home_item" && provider != Provider.CINEZO) {
+            val match = runCatching { search(provider, entry.item.name) }
+                .getOrDefault(emptyList())
+                .firstOrNull { it.isMovie == entry.item.isMovie }
+            if (match != null) {
+                playEntry = entry.copy(
+                    item = match.copy(
+                        posterUrl = entry.item.posterUrl ?: match.posterUrl,
+                        backdropUrl = entry.item.backdropUrl ?: match.backdropUrl,
+                        overview = entry.item.overview ?: match.overview,
+                        voteAverage = entry.item.voteAverage ?: match.voteAverage
+                    )
+                )
+            }
+        }
+        val resolved = runCatching { resolve(playEntry) }.onFailure {
             showToast("${strings.playbackUnavailable}: ${it.message}")
         }.getOrNull()
         if (resolved != null) {
             playbackUrl = resolved
-            currentEntry = entry
-            DesktopLibraryStore.saveProgress(entry)
+            currentEntry = playEntry
+            DesktopLibraryStore.saveProgress(playEntry)
             continued = DesktopLibraryStore.continueWatching()
-            com.aistudio.streamforge.SentryManager.logContentPlay(entry.item.name, entry.provider, entry.item.type)
-            val history = DesktopLibraryStore.history()
-            if (history.isNotEmpty()) {
-                val base = history.first().item
-                recommended = runCatching { Scraper.getRecommendations(base.id, base.isMovie) }
-                    .getOrDefault(emptyList()).take(15)
+            com.aistudio.streamforge.SentryManager.logContentPlay(playEntry.item.name, playEntry.provider, playEntry.item.type)
+            if (playEntry.item.isMovie) {
+                playerRecommendations = personalizedRecommendations(playEntry.item, moviesOnly = true)
+                    .filter { it.isMovie }.take(18)
+            } else {
+                playerRecommendations = emptyList()
             }
+            recommended = personalizedRecommendations()
             navigateTo(DesktopPage.PLAYER)
         }
     }
@@ -420,9 +517,19 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
 
         applyScraperSettings()
         val enrichedItem = runCatching { Scraper.enrichWithTMDB(item) }.getOrDefault(item)
-        selectedItem = enrichedItem
-        if (!enrichedItem.isMovie) {
-            val loadedSeasons = runCatching { loadSeasons(provider, enrichedItem) }
+        val resolvedItem = if (enrichedItem.slug == "tmdb_home_item" && provider != Provider.CINEZO) {
+            val match = runCatching { search(provider, enrichedItem.name) }.getOrDefault(emptyList())
+                .firstOrNull { it.isMovie == enrichedItem.isMovie }
+            match?.copy(
+                posterUrl = enrichedItem.posterUrl ?: match.posterUrl,
+                backdropUrl = enrichedItem.backdropUrl ?: match.backdropUrl,
+                overview = enrichedItem.overview ?: match.overview,
+                voteAverage = enrichedItem.voteAverage ?: match.voteAverage
+            ) ?: enrichedItem
+        } else enrichedItem
+        selectedItem = resolvedItem
+        if (!resolvedItem.isMovie) {
+            val loadedSeasons = runCatching { loadSeasons(provider, resolvedItem) }
                 .onFailure { detailsError = it.message }
                 .getOrDefault(emptyList())
             seasons = loadedSeasons
@@ -430,7 +537,7 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                 ?: loadedSeasons.firstOrNull()
             selectedSeason = targetSeason
             episodes = targetSeason?.let { s ->
-                runCatching { loadEpisodes(provider, enrichedItem, s) }.getOrDefault(emptyList())
+                runCatching { loadEpisodes(provider, resolvedItem, s) }.getOrDefault(emptyList())
             }.orEmpty()
         }
         isLoadingDetails = false
@@ -448,12 +555,6 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
         openDetails(selectedItemProvider, updated, selectedSeason?.number)
     }
 
-    // Startup update screen (checks the matching branch before entering the app)
-    if (showUpdateGate) {
-        DesktopUpdateOverlay(strings = strings, onDismiss = { showUpdateGate = false })
-        return
-    }
-
     // Show onboarding on first launch (matching Android)
     if (!onboardingDone) {
         DesktopOnboardingScreen(
@@ -463,6 +564,18 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                 onboardingDone = true
             }
         )
+        return
+    }
+
+    // Update screen appears only when the background check found a newer version.
+    availableUpdate?.let { pending ->
+        DesktopUpdateOverlay(strings = strings, update = pending, onDismiss = { availableUpdate = null })
+        return
+    }
+
+    // Splash with logo and loading bar until the Home has fully loaded.
+    if (showSplash) {
+        DesktopSplashScreen(strings)
         return
     }
 
@@ -556,7 +669,29 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                             play(switched)
                         }
                     } else null,
-                    strings = strings
+                    strings = strings,
+                    episodes = episodes,
+                    seasons = seasons,
+                    selectedSeasonNumber = selectedSeason?.number,
+                    recommendations = playerRecommendations,
+                    isMovie = currentEntry?.item?.isMovie == true,
+                    onSelectSeason = { number ->
+                        selectedSeason = seasons.firstOrNull { it.number == number }
+                        selectedSeason?.let { season ->
+                            scope.launch {
+                                episodes = runCatching { loadEpisodes(Provider.from(currentEntry?.provider ?: Provider.STREAMING_COMMUNITY.label), selectedItem ?: currentEntry!!.item, season) }.getOrDefault(emptyList())
+                            }
+                        }
+                    },
+                    onPlayEpisode = { episode ->
+                        currentEntry?.let { entry ->
+                            play(entry.copy(episode = episode, resumePositionMs = 0L, durationMs = 0L))
+                        }
+                    },
+                    onOpenRecommendation = { rec ->
+                        val provider = Provider.from(currentEntry?.provider ?: Provider.STREAMING_COMMUNITY.label)
+                        play(LibraryEntry(provider.label, rec))
+                    }
                 )
             }
         }
@@ -1015,20 +1150,53 @@ private fun HomePage(
     onPlayEntry: (LibraryEntry) -> Unit,
     onSearch: () -> Unit
 ) {
-    val hero = remember(movies, series) { movies.firstOrNull() ?: series.firstOrNull() }
+    val heroes = remember(movies, series) {
+        (movies.take(4) + series.take(4)).distinctBy { it.id }
+    }
+    var heroIndex by remember(heroes) { mutableStateOf(0) }
+    LaunchedEffect(heroes.size) {
+        if (heroes.size > 1) {
+            while (true) {
+                delay(6500)
+                heroIndex = (heroIndex + 1) % heroes.size
+            }
+        }
+    }
+    val hero = heroes.getOrNull(heroIndex) ?: heroes.firstOrNull()
 
     LazyColumn(
-        verticalArrangement = Arrangement.spacedBy(32.dp),
+        verticalArrangement = Arrangement.spacedBy(28.dp),
         contentPadding = PaddingValues(bottom = 48.dp)
     ) {
         if (hero != null) {
             item {
-                HeroBanner(
-                    strings = strings,
-                    item = hero,
-                    onWatch = { onOpen(hero) },
-                    onSearch = onSearch
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    HeroBanner(
+                        strings = strings,
+                        item = hero,
+                        onWatch = { onOpen(hero) },
+                        onSearch = onSearch
+                    )
+                    if (heroes.size > 1) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                        ) {
+                            heroes.forEachIndexed { idx, _ ->
+                                val active = idx == heroIndex
+                                Box(
+                                    modifier = Modifier
+                                        .width(if (active) 24.dp else 8.dp)
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(if (active) DesktopColors.Accent else DesktopColors.Border)
+                                        .clickable { heroIndex = idx }
+                                )
+                            }
+                        }
+                    }
+                }
             }
         } else if (isLoading) {
             item {
@@ -1287,9 +1455,9 @@ private fun MediaCard(
 
     Surface(
         modifier = Modifier
-            .width(172.dp)
-            .height(292.dp)
-            .scale(if (hovered) 1.03f else 1f)
+            .width(178.dp)
+            .height(302.dp)
+            .scale(if (hovered) 1.06f else 1f)
             .hoverable(interaction)
             .clickable(onClick = open),
         shape = RoundedCornerShape(16.dp),
@@ -1297,8 +1465,25 @@ private fun MediaCard(
         border = BorderStroke(1.dp, if (hovered) DesktopColors.AccentBorder else DesktopColors.Border)
     ) {
         Column {
-            Box(modifier = Modifier.fillMaxWidth().height(224.dp)) {
+            Box(modifier = Modifier.fillMaxWidth().height(232.dp)) {
                 RemotePoster(item.posterUrl, Modifier.fillMaxSize())
+                Box(
+                    modifier = Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Transparent, DesktopColors.Background.copy(alpha = if (hovered) 0.92f else 0.62f))
+                        )
+                    )
+                )
+                if (hovered && !item.overview.isNullOrBlank()) {
+                    Text(
+                        item.overview,
+                        color = DesktopColors.TextBody,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
+                    )
+                }
 
                 // Subtle rating badge
                 item.voteAverage?.let { r ->

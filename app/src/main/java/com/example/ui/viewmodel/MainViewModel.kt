@@ -12,10 +12,15 @@ import com.example.data.database.ContinueWatchingItem
 import com.example.data.database.FavoriteItem
 import com.example.data.model.Episode
 import com.example.data.model.MediaItem
+import com.example.data.model.RecommendationSeed
 import com.example.data.model.Season
 import com.example.data.network.DomainManager
 import com.example.data.network.Scraper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -60,7 +65,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _appLanguage.value = lang
         updateScraperSettings()
         // Refresh home data when language changes
+        homeLoadJob?.cancel()
         _homeTrendingMovies.value = emptyList()
+        _homeTrendingSeries.value = emptyList()
+        _homeActionMovies.value = emptyList()
+        _homeComedyMovies.value = emptyList()
+        _homeRecommended.value = emptyList()
+        _homeLoaded.value = false
         loadHomeData()
     }
 
@@ -183,56 +194,126 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _homeError = MutableStateFlow<String?>(null)
     val homeError = _homeError.asStateFlow()
 
-    fun loadHomeData() {
-        if (_homeTrendingMovies.value.isNotEmpty()) return
-        _homeError.value = null
+    private val _isHomeLoading = MutableStateFlow(true)
+    val isHomeLoading = _isHomeLoading.asStateFlow()
+
+    private val _homeLoaded = MutableStateFlow(false)
+    val homeLoaded = _homeLoaded.asStateFlow()
+
+    private val _playerRecommendations = MutableStateFlow<List<MediaItem>>(emptyList())
+    val playerRecommendations = _playerRecommendations.asStateFlow()
+
+    private var homeLoadJob: Job? = null
+
+    private data class RecsBundle(
+        val movies: List<MediaItem>,
+        val series: List<MediaItem>,
+        val action: List<MediaItem>,
+        val comedy: List<MediaItem>,
+        val recommended: List<MediaItem>
+    )
+
+    private suspend fun loadProfileRecommendations(
+        extraSeeds: List<RecommendationSeed> = emptyList(),
+        moviesOnly: Boolean = false
+    ): List<MediaItem> = withContext(Dispatchers.IO) {
+        val history = runCatching { historyDao.getRecent(20) }.getOrDefault(emptyList())
+        val continueItems = runCatching { dao.getAll().first() }.getOrDefault(emptyList())
+        val favorites = runCatching { favDao.getAll().first() }.getOrDefault(emptyList())
+        fun isMovieType(type: String) = type.lowercase().contains("film") || type.lowercase().contains("movie")
+        val seeds = mutableListOf<RecommendationSeed>()
+        seeds += extraSeeds
+        history.forEach { seeds += RecommendationSeed(it.name, isMovieType(it.type)) }
+        continueItems.forEach { seeds += RecommendationSeed(it.name, isMovieType(it.type)) }
+        favorites.forEach { seeds += RecommendationSeed(it.name, isMovieType(it.type)) }
+        val filtered = if (moviesOnly) seeds.filter { it.isMovie } else seeds
+        val exclude = (history.map { it.name } + continueItems.map { it.name } + favorites.map { it.name } + extraSeeds.map { it.name }).toSet()
+        runCatching {
+            Scraper.getRecommendationsForProfile(filtered, 24, exclude)
+        }.getOrDefault(emptyList())
+    }
+
+    fun refreshPlayerRecommendations(item: MediaItem) {
+        if (!item.isMovie) {
+            _playerRecommendations.value = emptyList()
+            return
+        }
         viewModelScope.launch {
+            val recs = loadProfileRecommendations(listOf(RecommendationSeed(item.name, true)), moviesOnly = true)
+            _playerRecommendations.value = recs.filter { it.isMovie }.take(18)
+        }
+    }
+
+    private fun refreshHomeRecommendations() {
+        viewModelScope.launch {
+            val recs = loadProfileRecommendations()
+            if (recs.isNotEmpty()) _homeRecommended.value = recs.take(24)
+        }
+    }
+
+    fun loadHomeData(force: Boolean = false) {
+        if (!force && (_homeLoaded.value || homeLoadJob?.isActive == true)) return
+        _isHomeLoading.value = true
+        _homeError.value = null
+        homeLoadJob = viewModelScope.launch {
             try {
-                var apiMovies = try { Scraper.getTrending(isMovie = true) } catch(e: Exception) { emptyList() }
-                var apiSeries = try { Scraper.getTrending(isMovie = false) } catch(e: Exception) { emptyList() }
-                var actMovies = try { Scraper.getMoviesByGenre(28) } catch(e: Exception) { emptyList() }
-                var comMovies = try { Scraper.getMoviesByGenre(35) } catch(e: Exception) { emptyList() }
-                
+                // Fetch catalog rows and personalized recommendations concurrently so
+                // the splash screen resolves as quickly as possible.
+                val (moviesResult, seriesResult, actionResult, comedyResult, recs) = coroutineScope {
+                    val moviesDef = async { runCatching { Scraper.getTrending(isMovie = true) }.getOrDefault(emptyList()) }
+                    val seriesDef = async { runCatching { Scraper.getTrending(isMovie = false) }.getOrDefault(emptyList()) }
+                    val actionDef = async { runCatching { Scraper.getMoviesByGenre(28) }.getOrDefault(emptyList()) }
+                    val comedyDef = async { runCatching { Scraper.getMoviesByGenre(35) }.getOrDefault(emptyList()) }
+                    val recsDef = async { loadProfileRecommendations() }
+                    RecsBundle(
+                        moviesDef.await(),
+                        seriesDef.await(),
+                        actionDef.await(),
+                        comedyDef.await(),
+                        recsDef.await()
+                    )
+                }
+
+                var apiMovies = moviesResult
+                var apiSeries = seriesResult
+                var actMovies = actionResult
+                var comMovies = comedyResult
+
                 if (apiMovies.isEmpty() && apiSeries.isEmpty()) {
                     // Fallback se l'API va in crash
                     Log.d("MainViewModel", "API fallita, uso StreamingCommunity fallback")
                     try {
-                        apiMovies = Scraper.searchStreamingCommunity("Batman").filter { it.isMovie }
-                        apiSeries = Scraper.searchStreamingCommunity("Casa").filter { !it.isMovie }
-                        actMovies = Scraper.searchStreamingCommunity("Avengers").filter { it.isMovie }
-                        comMovies = Scraper.searchStreamingCommunity("Tutti").filter { it.isMovie }
+                        coroutineScope {
+                            val m = async { Scraper.searchStreamingCommunity("Batman").filter { it.isMovie } }
+                            val s = async { Scraper.searchStreamingCommunity("Casa").filter { !it.isMovie } }
+                            val a = async { Scraper.searchStreamingCommunity("Avengers").filter { it.isMovie } }
+                            val c = async { Scraper.searchStreamingCommunity("Tutti").filter { it.isMovie } }
+                            apiMovies = m.await()
+                            apiSeries = s.await()
+                            actMovies = a.await()
+                            comMovies = c.await()
+                        }
                     } catch(e: Exception) {
                         Log.e("MainViewModel", "Fallback fallito", e)
                     }
                 }
-                
+
                 _homeTrendingMovies.value = apiMovies
                 _homeTrendingSeries.value = apiSeries
                 _homeActionMovies.value = actMovies
                 _homeComedyMovies.value = comMovies
-                
-                // Fetch recommendations based on history
-                try {
-                    val recent = withContext(Dispatchers.IO) { historyDao.getRecent() }
-                    if (recent.isNotEmpty()) {
-                        // Take the most recent item that has a valid ID for TMDB
-                        // Note: for now we assume IDs are TMDB IDs for these items.
-                        val baseItem = recent.first()
-                        val recs = Scraper.getRecommendations(baseItem.mediaId, baseItem.type.lowercase().contains("film") || baseItem.type.lowercase().contains("movie"))
-                        _homeRecommended.value = recs.take(15)
-                    } else {
-                        _homeRecommended.value = emptyList()
-                    }
-                } catch (e: Exception) {
-                    Log.e("MainViewModel", "Error loading recommendations", e)
-                }
-                
+                _homeRecommended.value = recs.take(24)
+
                 if (apiMovies.isEmpty() && apiSeries.isEmpty()) {
                     _homeError.value = "Nessun risultato. Controlla connessione o API key."
                 }
+                _homeLoaded.value = true
             } catch (e: Exception) {
                 _homeError.value = "Errore: ${e.message}"
                 Log.e("MainViewModel", "Error loading home data", e)
+                _homeLoaded.value = true
+            } finally {
+                _isHomeLoading.value = false
             }
         }
     }
@@ -543,7 +624,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         else list.find { it.mediaId == item.id && it.provider == _selectedProvider.value }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
+    fun playRecommendedMovie(item: MediaItem) {
+        viewModelScope.launch {
+            var target = item
+            val provider = _selectedProvider.value
+            if (item.slug == "tmdb_home_item" && provider != "Cinezo" && provider != "MostraGuarda") {
+                target = runCatching {
+                    val list = when (provider) {
+                        "StreamingCommunity" -> Scraper.searchStreamingCommunity(item.name)
+                        "AnimeWorld" -> Scraper.searchAnimeWorld(item.name)
+                        "EuroStreaming" -> Scraper.searchEuroStreaming(item.name)
+                        "AnimeUnity" -> Scraper.searchAnimeUnity(item.name)
+                        else -> emptyList()
+                    }
+                    list.firstOrNull { it.isMovie } ?: item
+                }.getOrDefault(item)
+            }
+            _selectedMediaItem.value = target
+            _seasons.value = emptyList()
+            _episodes.value = emptyList()
+            _selectedSeasonNumber.value = null
+            playMovie(target)
+        }
+    }
+
     fun playMovie(item: MediaItem) {
+        refreshPlayerRecommendations(item)
         _isExtractingStream.value = true
         _streamError.value = null
         _activeStreamUrl.value = null
@@ -670,6 +776,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playEpisode(item: MediaItem, seasonNumber: Int, episode: Episode) {
+        _playerRecommendations.value = emptyList()
         _isExtractingStream.value = true
         _streamError.value = null
         _activeStreamUrl.value = null
@@ -879,6 +986,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _activeStreamUrl.value = null
         _streamError.value = null
         _resumingItemId.value = null
+        _playerRecommendations.value = emptyList()
+        refreshHomeRecommendations()
     }
 
     fun deleteContinueWatchingItem(id: String) {
@@ -891,6 +1000,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             historyDao.deleteAll()
             _homeRecommended.value = emptyList()
+            _playerRecommendations.value = emptyList()
         }
     }
 

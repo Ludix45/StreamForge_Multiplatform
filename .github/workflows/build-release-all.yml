@@ -29,7 +29,26 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Mobile (1.4.3) & TV (1.0.2) APKs
+      - name: Restore stable release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ]; then
+            echo "::error::Missing Android signing secrets (ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS)"
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > streamforge-release.jks
+          cat > keystore.properties <<EOF
+          storeFile=streamforge-release.jks
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          keyPassword=${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}
+          EOF
+
+      - name: Build Mobile (1.4.4) & TV (1.0.3) APKs
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
@@ -43,8 +62,8 @@ jobs:
           mkdir -p dist-android
           MOBILE_APK=$(find app/build/outputs/apk/mobile/release -name "*.apk" | head -n 1)
           TV_APK=$(find app/build/outputs/apk/tv/release -name "*.apk" | head -n 1)
-          cp "$MOBILE_APK" dist-android/StreamForge-Android-1.4.3.apk
-          cp "$TV_APK" dist-android/StreamForge-TV-1.0.2.apk
+          cp "$MOBILE_APK" dist-android/StreamForge-Android-1.4.4.apk
+          cp "$TV_APK" dist-android/StreamForge-TV-1.0.3.apk
           ls -lh dist-android/
 
       - uses: actions/upload-artifact@v4
@@ -53,7 +72,7 @@ jobs:
           path: dist-android/*.apk
 
   build-desktop-linux:
-    name: Build Desktop Linux DEB (1.4.2)
+    name: Build Desktop Linux DEB & RPM (1.4.3)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -65,29 +84,108 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Package Desktop DEB
+      - name: Install RPM tooling
+        run: sudo apt-get update && sudo apt-get install -y rpm
+
+      - name: Package Desktop DEB & RPM
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           UPDATE_CHANNEL: test
         run: |
           chmod +x gradlew
-          ./gradlew :desktopApp:packageDeb --no-daemon --stacktrace
+          ./gradlew :desktopApp:packageDeb :desktopApp:packageRpm --no-daemon --stacktrace
 
-      - name: Stage DEB output
+      - name: Stage DEB & RPM outputs
         run: |
           mkdir -p dist-desktop-linux
           DEB_FILE=$(find desktopApp/build/compose/binaries -name "*.deb" | head -n 1)
-          cp "$DEB_FILE" dist-desktop-linux/StreamForge-Desktop-1.4.2.deb
+          RPM_FILE=$(find desktopApp/build/compose/binaries -name "*.rpm" | head -n 1)
+          cp "$DEB_FILE" dist-desktop-linux/StreamForge-Desktop-1.4.3.deb
+          cp "$RPM_FILE" dist-desktop-linux/StreamForge-Desktop-1.4.3.rpm
           ls -lh dist-desktop-linux/
 
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-linux
-          path: dist-desktop-linux/*.deb
+          path: |
+            dist-desktop-linux/*.deb
+            dist-desktop-linux/*.rpm
+
+  build-desktop-arch:
+    name: Build Desktop Linux Arch package (1.4.3)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Desktop app image
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          UPDATE_CHANNEL: test
+        run: |
+          chmod +x gradlew
+          ./gradlew :desktopApp:createDistributable --no-daemon --stacktrace
+
+      - name: Package Arch Linux .pkg.tar.zst
+        run: |
+          set -euo pipefail
+          APP_DIR=$(find desktopApp/build/compose/binaries -maxdepth 6 -type d -name "StreamForge" | head -n 1)
+          test -n "$APP_DIR"
+          mkdir -p dist-arch/build
+          cp -r "$APP_DIR" dist-arch/build/streamforge
+          cp desktopApp/src/desktopMain/resources/streamforge-logo.png dist-arch/build/streamforge-logo.png
+          tar -czf dist-arch/build/streamforge-app.tar.gz -C dist-arch/build streamforge streamforge-logo.png
+          cat > dist-arch/build/PKGBUILD <<'EOF'
+          pkgname=streamforge-bin
+          pkgver=1.4.3
+          pkgrel=1
+          pkgdesc="Desktop companion for StreamForge playback sources"
+          arch=('x86_64')
+          url="https://github.com/Ludix45/StreamForge_Multiplatform"
+          license=('MIT')
+          depends=('gtk3' 'libglvnd' 'fontconfig' 'freetype2' 'alsa-lib' 'libx11' 'libxext' 'libxi' 'libxrender' 'libxtst')
+          provides=('streamforge')
+          conflicts=('streamforge')
+          options=('!strip' '!debug')
+          source=("streamforge-app.tar.gz")
+          sha256sums=('SKIP')
+          package() {
+            install -d "$pkgdir/opt/streamforge" "$pkgdir/usr/bin" "$pkgdir/usr/share/applications" "$pkgdir/usr/share/icons/hicolor/512x512/apps"
+            cp -r "$srcdir/streamforge/." "$pkgdir/opt/streamforge/"
+            printf '#!/bin/sh\nexec /opt/streamforge/bin/StreamForge "$@"\n' > "$pkgdir/usr/bin/streamforge"
+            chmod 755 "$pkgdir/usr/bin/streamforge"
+            install -m644 "$srcdir/streamforge-logo.png" "$pkgdir/usr/share/icons/hicolor/512x512/apps/streamforge.png"
+            cat > "$pkgdir/usr/share/applications/streamforge.desktop" <<'DESK'
+          [Desktop Entry]
+          Name=StreamForge
+          Exec=/opt/streamforge/bin/StreamForge %U
+          Icon=streamforge
+          Terminal=false
+          Type=Application
+          Categories=AudioVideo;Video;Player;
+          DESK
+          }
+          EOF
+          docker run --rm -v "$PWD/dist-arch/build:/build" -w /build archlinux:base-devel bash -lc "useradd -m builder || true; chown -R builder:builder /build; su builder -s /bin/bash -c 'cd /build && makepkg -d --noconfirm'"
+          PKG_FILE=$(find dist-arch/build -maxdepth 1 -name "*.pkg.tar.zst" | head -n 1)
+          cp "$PKG_FILE" dist-arch/StreamForge-Desktop-1.4.3.pkg.tar.zst
+          ls -lh dist-arch/*.pkg.tar.zst
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-arch
+          path: dist-arch/*.pkg.tar.zst
 
   build-desktop-windows:
-    name: Build Desktop Windows MSI (1.4.2)
+    name: Build Desktop Windows MSI (1.4.3)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -112,7 +210,7 @@ jobs:
         run: |
           mkdir -p dist-desktop-win
           MSI_FILE=$(find desktopApp/build/compose/binaries -name "*.msi" | head -n 1)
-          cp "$MSI_FILE" dist-desktop-win/StreamForge-Desktop-1.4.2.msi
+          cp "$MSI_FILE" dist-desktop-win/StreamForge-Desktop-1.4.3.msi
           ls -lh dist-desktop-win/
 
       - uses: actions/upload-artifact@v4
@@ -121,7 +219,7 @@ jobs:
           path: dist-desktop-win/*.msi
 
   build-webos:
-    name: Package LG webOS IPK (1.0.2)
+    name: Package LG webOS IPK (1.0.3)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -144,7 +242,7 @@ jobs:
 
   publish-releases:
     name: Publish Per-Platform Pre-Releases
-    needs: [build-android, build-desktop-linux, build-desktop-windows, build-webos]
+    needs: [build-android, build-desktop-linux, build-desktop-arch, build-desktop-windows, build-webos]
     if: github.event_name == 'push' || inputs.publish_releases == true
     runs-on: ubuntu-latest
     steps:
@@ -176,23 +274,25 @@ jobs:
             fi
           }
 
-          publish_rel "android-v1.4.3" \
-            "StreamForge Android 1.4.3" \
-            "Pre-release Android Mobile dal branch \`Test\` (versionCode 9). Include la schermata di aggiornamento all'avvio con controllo sulla branch corrispondente, download riprendibile (HTTP Range) e installazione in-place che conserva dati, preferiti e cronologia." \
-            artifacts/android-apks/StreamForge-Android-1.4.3.apk
+          publish_rel "android-v1.4.4" \
+            "StreamForge Android 1.4.4" \
+            "Pre-release Android Mobile dal branch \`Test\` (versionCode 10). Firma release stabile e riproducibile (gli APK 1.4.2/1.4.3 avevano una chiave debug diversa per build: chi li ha installati deve fare una reinstallazione una tantum). Include un solo pulsante mirroring nella barra scorrevole del player e progresso/ripresa per ogni singolo episodio in lista, tendina player e Continua a guardare." \
+            artifacts/android-apks/StreamForge-Android-1.4.4.apk
 
-          publish_rel "tv-v1.0.2" \
-            "StreamForge Android TV 1.0.2" \
-            "Pre-release Android TV dal branch \`Test\` (versionCode 3, package \`com.streamforge.tv\`). Include la schermata di aggiornamento 10-foot all'avvio con navigazione D-pad, download riprendibile e installazione in-place." \
-            artifacts/android-apks/StreamForge-TV-1.0.2.apk
+          publish_rel "tv-v1.0.3" \
+            "StreamForge Android TV 1.0.3" \
+            "Pre-release Android TV dal branch \`Test\` (versionCode 4, package \`com.streamforge.tv\`). Firma release stabile, barra di completamento e stato visto per ogni episodio in lista e tendina player, ripresa per-episodio e fine riproduzione salvata al 100%." \
+            artifacts/android-apks/StreamForge-TV-1.0.3.apk
 
-          publish_rel "desktop-v1.4.2" \
-            "StreamForge Desktop 1.4.2" \
-            "Pre-release Desktop dal branch \`Test\`. Include la schermata di aggiornamento all'avvio con controllo sulla branch corrispondente, download riprendibile dell'installer e aggiornamento in-place che conserva impostazioni, preferiti e cronologia." \
-            artifacts/desktop-windows/StreamForge-Desktop-1.4.2.msi \
-            artifacts/desktop-linux/StreamForge-Desktop-1.4.2.deb
+          publish_rel "desktop-v1.4.3" \
+            "StreamForge Desktop 1.4.3" \
+            "Pre-release Desktop dal branch \`Test\`. Include progresso e ripresa per ogni episodio in lista e tendina player, barra di completamento, stato visto e salvataggio al 100% a fine video. Pacchetti: Windows MSI, Linux DEB, RPM e Arch Linux (\`.pkg.tar.zst\`)." \
+            artifacts/desktop-windows/StreamForge-Desktop-1.4.3.msi \
+            artifacts/desktop-linux/StreamForge-Desktop-1.4.3.deb \
+            artifacts/desktop-linux/StreamForge-Desktop-1.4.3.rpm \
+            artifacts/desktop-arch/StreamForge-Desktop-1.4.3.pkg.tar.zst
 
-          publish_rel "webos-v1.0.2" \
-            "StreamForge LG webOS 1.0.2" \
-            "Pre-release LG webOS dal branch \`Test\` (\`com.streamforge.webos\`). Include la schermata di aggiornamento all'avvio con controllo sulla branch corrispondente e download del nuovo IPK conservando i dati locali." \
-            artifacts/webos-ipk/com.streamforge.webos_1.0.2_all.ipk
+          publish_rel "webos-v1.0.3" \
+            "StreamForge LG webOS 1.0.3" \
+            "Pre-release LG webOS dal branch \`Test\` (\`com.streamforge.webos\`). Include progresso e ripresa per ogni episodio in lista e tendina player, barra di completamento, stato visto e salvataggio al 100% a fine video." \
+            artifacts/webos-ipk/com.streamforge.webos_1.0.3_all.ipk

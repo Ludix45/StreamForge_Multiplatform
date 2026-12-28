@@ -35,6 +35,7 @@
       serverUrl: "",
       favorites: [],
       continueWatching: [],
+      episodeProgress: {},
       recentSearches: []
     };
   }
@@ -97,10 +98,36 @@
     render();
   }
 
-  function saveProgress(item, pos, dur) {
-    if (!item || !pos) return;
+  function epKey(itemId, seasonNum, epNum) {
+    return String(itemId) + ":" + seasonNum + ":" + epNum;
+  }
+
+  function getEpisodeProgress(itemId, seasonNum, epNum) {
+    if (!state.episodeProgress) return null;
+    return state.episodeProgress[epKey(itemId, seasonNum, epNum)] || null;
+  }
+
+  function isCompleted(pos, dur) {
+    return dur > 0 && (pos >= dur - 5 || (pos / dur) >= 0.95);
+  }
+
+  function saveProgress(item, pos, dur, seasonNum, epNum) {
+    if (!item || !(pos > 0)) return;
+    if (seasonNum != null && epNum != null) {
+      state.episodeProgress = state.episodeProgress || {};
+      state.episodeProgress[epKey(item.id, seasonNum, epNum)] = {
+        positionSec: pos,
+        durationSec: dur || 0,
+        timestamp: Date.now()
+      };
+    }
     state.continueWatching = state.continueWatching.filter(function (c) { return String(c.id) !== String(item.id); });
-    state.continueWatching.unshift(Object.assign({}, item, { positionSec: pos, durationSec: dur || 0 }));
+    var entry = Object.assign({}, item, { positionSec: pos, durationSec: dur || 0 });
+    if (seasonNum != null && epNum != null) {
+      entry.lastSeasonNumber = seasonNum;
+      entry.lastEpisodeNumber = epNum;
+    }
+    state.continueWatching.unshift(entry);
     state.continueWatching = state.continueWatching.slice(0, 30);
     saveState();
   }
@@ -149,7 +176,7 @@
     }).catch(function () {});
   }
 
-  function openPlayer(url, title, item) {
+  function openPlayer(url, title, item, seasonNum, epNum) {
     if (!url) {
       showToast(t().noStreamHint);
       return;
@@ -157,6 +184,8 @@
     runtime.playerUrl = url;
     runtime.playerTitle = title || "StreamForge";
     runtime.playerItem = item || null;
+    runtime.playerSeason = seasonNum != null ? seasonNum : null;
+    runtime.playerEpisode = epNum != null ? epNum : null;
     runtime.playerZoomed = false;
     runtime.overlayVisible = true;
     runtime.playerSheetOpen = false;
@@ -386,10 +415,18 @@
       it.seasons.forEach(function (sn) {
         html += '<h2 class="section-title">' + esc(sn.name || ("Season " + sn.number)) + '</h2>';
         (sn.episodes || []).forEach(function (ep) {
-          html += '<button class="episode-row focusable" data-ep-url="' + esc(ep.playback_url || "") + '" data-ep-title="' + esc(it.title + " · S" + sn.number + "E" + ep.number) + '">' +
+          var p = getEpisodeProgress(it.id, sn.number, ep.number);
+          var pct = p && p.durationSec > 0 ? Math.min(100, Math.max(0, Math.round((p.positionSec / p.durationSec) * 100))) : 0;
+          var done = p && isCompleted(p.positionSec, p.durationSec);
+          var progHtml = pct > 0
+            ? '<span style="display:flex;align-items:center;gap:12px;flex:1"><span class="episode-progress-bar"><span class="episode-progress-fill" style="width:' + pct + '%"></span></span><span style="color:#FF6D00;font-size:17px;font-weight:700">' + (done ? '100% ✓' : pct + '%') + '</span></span>'
+            : '';
+          html += '<button class="episode-row focusable" data-ep-url="' + esc(ep.playback_url || "") + '" data-ep-title="' + esc(it.title + " · S" + sn.number + "E" + ep.number) + '" data-ep-season="' + esc(sn.number) + '" data-ep-number="' + esc(ep.number) + '">' +
             '<span class="episode-num">E' + esc(ep.number) + '</span>' +
-            '<span style="flex:1;font-size:21px;font-weight:600">' + esc(ep.name) + '</span>' +
-            '<span style="color:#FF6D00">▶</span></button>';
+            '<span style="flex:1;display:flex;flex-direction:column;gap:8px">' +
+            '<span style="display:flex;align-items:center;gap:14px"><span style="flex:1;font-size:21px;font-weight:600">' + esc(ep.name) + '</span>' +
+            (done ? '<span style="color:#FF6D00;font-weight:700;font-size:19px">✓</span>' : '') +
+            '<span style="color:#FF6D00">▶</span></span>' + progHtml + '</span></button>';
         });
       });
     }
@@ -434,10 +471,18 @@
           if (!eps.length) return;
           epsHtml += '<div class="sheet-season">' + esc(sn.name || ("Season " + sn.number)) + '</div>';
           eps.forEach(function (ep) {
-            epsHtml += '<button class="episode-row focusable" data-sheet-ep="' + esc(ep.playback_url || "") + '" data-sheet-ep-title="' + esc(item.title + " · S" + sn.number + "E" + ep.number) + '">' +
+            var p = getEpisodeProgress(item.id, sn.number, ep.number);
+            var pct = p && p.durationSec > 0 ? Math.min(100, Math.max(0, Math.round((p.positionSec / p.durationSec) * 100))) : 0;
+            var done = p && isCompleted(p.positionSec, p.durationSec);
+            var progHtml = pct > 0
+              ? '<span style="display:flex;align-items:center;gap:12px;flex:1"><span class="episode-progress-bar"><span class="episode-progress-fill" style="width:' + pct + '%"></span></span><span style="color:#FF6D00;font-size:16px;font-weight:700">' + (done ? '100% ✓' : pct + '%') + '</span></span>'
+              : '';
+            epsHtml += '<button class="episode-row focusable" data-sheet-ep="' + esc(ep.playback_url || "") + '" data-sheet-ep-title="' + esc(item.title + " · S" + sn.number + "E" + ep.number) + '" data-sheet-ep-season="' + esc(sn.number) + '" data-sheet-ep-number="' + esc(ep.number) + '">' +
               '<span class="episode-num">E' + esc(ep.number) + '</span>' +
-              '<span style="flex:1;font-size:19px;font-weight:600">' + esc(ep.name) + '</span>' +
-              '<span style="color:#FF6D00">▶</span></button>';
+              '<span style="flex:1;display:flex;flex-direction:column;gap:8px">' +
+              '<span style="display:flex;align-items:center;gap:14px"><span style="flex:1;font-size:19px;font-weight:600">' + esc(ep.name) + '</span>' +
+              (done ? '<span style="color:#FF6D00;font-weight:700;font-size:18px">✓</span>' : '') +
+              '<span style="color:#FF6D00">▶</span></span>' + progHtml + '</span></button>';
           });
         });
         body = epsHtml || '<div class="player-sheet-empty">' + esc(s.noEpisodes) + '</div>';
@@ -560,8 +605,21 @@
       return runtime.playerItem && String(c.id) === String(runtime.playerItem.id);
     });
     v.addEventListener("loadedmetadata", function () {
-      if (resumeItem && resumeItem.positionSec > 5 && resumeItem.positionSec < v.duration - 10) {
-        v.currentTime = resumeItem.positionSec;
+      if (!runtime.playerItem) return;
+      var epProgress = runtime.playerSeason != null && runtime.playerEpisode != null
+        ? getEpisodeProgress(runtime.playerItem.id, runtime.playerSeason, runtime.playerEpisode)
+        : null;
+      var savedPos = 0;
+      var savedDur = 0;
+      if (epProgress) {
+        savedPos = epProgress.positionSec || 0;
+        savedDur = epProgress.durationSec || 0;
+      } else if (resumeItem && runtime.playerSeason == null) {
+        savedPos = resumeItem.positionSec || 0;
+        savedDur = resumeItem.durationSec || 0;
+      }
+      if (savedPos > 5 && savedDur > 0 && !isCompleted(savedPos, savedDur) && savedPos < v.duration - 10) {
+        v.currentTime = savedPos;
       }
     });
     v.addEventListener("timeupdate", function () {
@@ -570,7 +628,13 @@
       if (fill && v.duration > 0) fill.style.width = ((v.currentTime / v.duration) * 100) + "%";
       if (tm) tm.textContent = fmtTime(v.currentTime) + " / " + fmtTime(v.duration);
       if (runtime.playerItem && Math.floor(v.currentTime) % 5 === 0) {
-        saveProgress(runtime.playerItem, v.currentTime, v.duration);
+        saveProgress(runtime.playerItem, v.currentTime, v.duration, runtime.playerSeason, runtime.playerEpisode);
+      }
+    });
+    v.addEventListener("ended", function () {
+      if (runtime.playerItem) {
+        var dur = v.duration || v.currentTime || 0;
+        if (dur > 0) saveProgress(runtime.playerItem, dur, dur, runtime.playerSeason, runtime.playerEpisode);
       }
     });
     v.addEventListener("error", function () {
@@ -610,8 +674,10 @@
       el.onclick = function () {
         var url = el.getAttribute("data-sheet-ep");
         var title = el.getAttribute("data-sheet-ep-title");
+        var season = parseInt(el.getAttribute("data-sheet-ep-season"), 10);
+        var ep = parseInt(el.getAttribute("data-sheet-ep-number"), 10);
         runtime.playerSheetOpen = false;
-        if (url) openPlayer(url, title, runtime.playerItem);
+        if (url) openPlayer(url, title, runtime.playerItem, isNaN(season) ? null : season, isNaN(ep) ? null : ep);
         else promptDirectPlay(title, runtime.playerItem);
       };
     });
@@ -644,6 +710,18 @@
       el.onclick = function () {
         var it = runtime.selectedItem;
         if (!it) return;
+        if (it.seasons && it.seasons.length) {
+          var cw = state.continueWatching.find(function (c) { return String(c.id) === String(it.id); });
+          var targetSeason = cw && cw.lastSeasonNumber != null ? cw.lastSeasonNumber : it.seasons[0].number;
+          var sn = it.seasons.find(function (x) { return x.number === targetSeason; }) || it.seasons[0];
+          var eps = sn.episodes || [];
+          var targetEpNum = cw && cw.lastEpisodeNumber != null ? cw.lastEpisodeNumber : (eps[0] ? eps[0].number : null);
+          var ep = eps.find(function (x) { return x.number === targetEpNum; }) || eps[0];
+          if (ep && ep.playback_url) {
+            openPlayer(ep.playback_url, it.title + " · S" + sn.number + "E" + ep.number, it, sn.number, ep.number);
+            return;
+          }
+        }
         if (it.playbackUrl) openPlayer(it.playbackUrl, it.title, it);
         else promptDirectPlay(it.title, it);
       };
@@ -661,7 +739,9 @@
       el.onclick = function () {
         var url = el.getAttribute("data-ep-url");
         var title = el.getAttribute("data-ep-title");
-        if (url) openPlayer(url, title, runtime.selectedItem);
+        var season = parseInt(el.getAttribute("data-ep-season"), 10);
+        var ep = parseInt(el.getAttribute("data-ep-number"), 10);
+        if (url) openPlayer(url, title, runtime.selectedItem, isNaN(season) ? null : season, isNaN(ep) ? null : ep);
         else promptDirectPlay(title, runtime.selectedItem);
       };
     });
@@ -699,6 +779,7 @@
       clearBtn.onclick = function () {
         state.favorites = [];
         state.continueWatching = [];
+        state.episodeProgress = {};
         state.recentSearches = [];
         saveState();
         showToast(t().cleared);

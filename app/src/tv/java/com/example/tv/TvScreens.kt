@@ -605,6 +605,7 @@ private fun TvDetailsScreen(viewModel: MainViewModel, onBack: () -> Unit) {
     val selectedSeason by viewModel.selectedSeasonNumber.collectAsStateWithLifecycle()
     val isFav by viewModel.isCurrentMediaFavorite.collectAsStateWithLifecycle()
     val lastWatched by viewModel.lastWatchedEpisodeForSelected.collectAsStateWithLifecycle()
+    val episodeProgressList by viewModel.episodeProgressList.collectAsStateWithLifecycle()
     val isLoading by viewModel.isLoadingDetails.collectAsStateWithLifecycle()
     val provider by viewModel.selectedProvider.collectAsStateWithLifecycle()
 
@@ -699,21 +700,50 @@ private fun TvDetailsScreen(viewModel: MainViewModel, onBack: () -> Unit) {
 
             items(episodes, key = { it.id }) { ep ->
                 val isLast = lastWatched?.lastEpisodeId == ep.id
+                val epProgress = episodeProgressList.find {
+                    it.provider == provider && it.mediaId == media.id &&
+                        it.seasonNumber == (selectedSeason ?: 1) &&
+                        (it.episodeId == ep.id || it.episodeNumber == ep.number)
+                }
                 TvFocusSurface(
                     onClick = { viewModel.playEpisode(media, selectedSeason ?: 1, ep) },
                     containerColor = if (isLast) AccentTint else DarkSurface,
                     borderColor = if (isLast) AccentBorder else SubtleBorder,
-                    modifier = Modifier.fillMaxWidth().height(64.dp),
+                    modifier = Modifier.fillMaxWidth().height(72.dp),
                     scaleOnFocus = 1.015f
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        verticalArrangement = Arrangement.Center
                     ) {
-                        Text("E${ep.number}", color = ForgeOrange, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        Text(ep.name, color = SoftWhite, fontSize = 16.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Icon(Icons.Default.PlayArrow, null, tint = ForgeOrange)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            Text("E${ep.number}", color = ForgeOrange, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text(ep.name, color = SoftWhite, fontSize = 16.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (epProgress != null && epProgress.durationMillis > 0L && epProgress.positionMillis > 0L) {
+                                Text(
+                                    "${(epProgress.fraction * 100).toInt()}%",
+                                    color = ForgeOrange,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (epProgress.isCompleted) {
+                                    Icon(Icons.Default.CheckCircle, null, tint = ForgeOrange, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            Icon(Icons.Default.PlayArrow, null, tint = ForgeOrange)
+                        }
+                        if (epProgress != null && epProgress.durationMillis > 0L && epProgress.positionMillis > 0L) {
+                            Spacer(Modifier.height(4.dp))
+                            LinearProgressIndicator(
+                                progress = { epProgress.fraction },
+                                modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(99.dp)),
+                                color = ForgeOrange,
+                                trackColor = Color.White.copy(alpha = 0.15f)
+                            )
+                        }
                     }
                 }
             }
@@ -841,6 +871,7 @@ private fun TvPlayerScreen(viewModel: MainViewModel, onBack: () -> Unit) {
     val seasons by viewModel.seasons.collectAsStateWithLifecycle()
     val selectedSeasonNumber by viewModel.selectedSeasonNumber.collectAsStateWithLifecycle()
     val playerRecommendations by viewModel.playerRecommendations.collectAsStateWithLifecycle()
+    val episodeProgressList by viewModel.episodeProgressList.collectAsStateWithLifecycle()
 
     var showControls by remember { mutableStateOf(true) }
     var isZoomed by remember { mutableStateOf(false) }
@@ -891,6 +922,21 @@ private fun TvPlayerScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                 viewModel.updatePlaybackPosition(exoPlayer.currentPosition, exoPlayer.duration)
             }
         }
+    }
+
+    val tvPlayerListener = remember {
+        object : androidx.media3.common.Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == androidx.media3.common.Player.STATE_ENDED) {
+                    val duration = runCatching { exoPlayer.duration }.getOrDefault(0L)
+                    if (duration > 0L) viewModel.updatePlaybackPosition(duration, duration)
+                }
+            }
+        }
+    }
+    DisposableEffect(exoPlayer) {
+        exoPlayer.addListener(tvPlayerListener)
+        onDispose { exoPlayer.removeListener(tvPlayerListener) }
     }
 
     LaunchedEffect(showControls) {
@@ -1068,24 +1114,54 @@ private fun TvPlayerScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().weight(1f)) {
                             items(list, key = { it.id }) { ep ->
                                 val isCurrent = ep.number == currentEpisodeNumber
+                                val sheetSeason = selectedSeasonNumber ?: 1
+                                val epProgress = episodeProgressList.find {
+                                    it.provider == provider && it.mediaId == activeItem?.id &&
+                                        it.seasonNumber == sheetSeason &&
+                                        (it.episodeId == ep.id || it.episodeNumber == ep.number)
+                                }
                                 TvFocusSurface(
                                     onClick = {
                                         showSheet = false
-                                        activeItem?.let { viewModel.playEpisode(it, selectedSeasonNumber ?: 1, ep) }
+                                        activeItem?.let { viewModel.playEpisode(it, sheetSeason, ep) }
                                     },
                                     containerColor = if (isCurrent) AccentTint else DarkSurfaceVariant,
                                     borderColor = if (isCurrent) AccentBorder else SubtleBorder,
-                                    modifier = Modifier.fillMaxWidth().height(58.dp),
+                                    modifier = Modifier.fillMaxWidth().height(66.dp),
                                     scaleOnFocus = 1.015f
                                 ) {
-                                    Row(
+                                    Column(
                                         modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                        verticalArrangement = Arrangement.Center
                                     ) {
-                                        Text("E${ep.number}", color = ForgeOrange, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                        Text(ep.name, color = SoftWhite, fontSize = 15.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Icon(Icons.Default.PlayArrow, null, tint = ForgeOrange)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            Text("E${ep.number}", color = ForgeOrange, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                            Text(ep.name, color = SoftWhite, fontSize = 15.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            if (epProgress != null && epProgress.durationMillis > 0L && epProgress.positionMillis > 0L) {
+                                                Text(
+                                                    "${(epProgress.fraction * 100).toInt()}%",
+                                                    color = ForgeOrange,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                if (epProgress.isCompleted) {
+                                                    Icon(Icons.Default.CheckCircle, null, tint = ForgeOrange, modifier = Modifier.size(16.dp))
+                                                }
+                                            }
+                                            Icon(Icons.Default.PlayArrow, null, tint = ForgeOrange)
+                                        }
+                                        if (epProgress != null && epProgress.durationMillis > 0L && epProgress.positionMillis > 0L) {
+                                            Spacer(Modifier.height(4.dp))
+                                            LinearProgressIndicator(
+                                                progress = { epProgress.fraction },
+                                                modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(99.dp)),
+                                                color = ForgeOrange,
+                                                trackColor = Color.White.copy(alpha = 0.15f)
+                                            )
+                                        }
                                     }
                                 }
                             }

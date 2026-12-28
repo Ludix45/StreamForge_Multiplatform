@@ -25,16 +25,37 @@ StreamForge leverages advanced scraping technology and a robust playback engine 
 
 ### 📥 Download
 
-
 <!-- START_RELEASE_MSI -->
-[![Download Windows Installer](https://img.shields.io/badge/Download-Windows%20.MSI-0078D4?style=for-the-badge&logo=windows&logoColor=white)](#)
+[![Download Windows Installer](https://img.shields.io/badge/Download-Windows%20.MSI-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/desktop-v1.4.3/StreamForge-Desktop-1.4.3.msi)
 <!-- END_RELEASE_MSI -->
 
 <!-- START_RELEASE_APK -->
-[![Download Android APK](https://img.shields.io/badge/Download-Android%20.APK-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/1.4.0-beta.2/StreamForge-1.4.0-beta.2.apk)
+[![Download Android APK](https://img.shields.io/badge/Download-Android%20.APK-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/android-v1.4.4/StreamForge-Android-1.4.4.apk)
 <!-- END_RELEASE_APK -->
 
-*For other platforms (macOS, Linux), please check the [Releases](https://github.com/Ludix45/StreamForge_Multiplatform/releases) page.*
+<!-- START_RELEASE_TV_APK -->
+[![Download Android TV APK](https://img.shields.io/badge/Download-Android%20TV%20.APK-3DDC84?style=for-the-badge&logo=androidtv&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/tv-v1.0.3/StreamForge-TV-1.0.3.apk)
+<!-- END_RELEASE_TV_APK -->
+
+<!-- START_RELEASE_DEB -->
+[![Download Linux DEB](https://img.shields.io/badge/Download-Linux%20.DEB-A81D33?style=for-the-badge&logo=debian&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/desktop-v1.4.3/StreamForge-Desktop-1.4.3.deb)
+<!-- END_RELEASE_DEB -->
+
+<!-- START_RELEASE_RPM -->
+[![Download Linux RPM](https://img.shields.io/badge/Download-Linux%20.RPM-EE0000?style=for-the-badge&logo=redhat&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/desktop-v1.4.3/StreamForge-Desktop-1.4.3.rpm)
+<!-- END_RELEASE_RPM -->
+
+<!-- START_RELEASE_ARCH -->
+[![Download Arch Linux Package](https://img.shields.io/badge/Download-Arch%20.pkg.tar.zst-1793D1?style=for-the-badge&logo=archlinux&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/desktop-v1.4.3/StreamForge-Desktop-1.4.3.pkg.tar.zst)
+<!-- END_RELEASE_ARCH -->
+
+<!-- START_RELEASE_WEBOS -->
+[![Download LG webOS IPK](https://img.shields.io/badge/Download-LG%20webOS%20.IPK-A50034?style=for-the-badge&logo=lg&logoColor=white)](https://github.com/Ludix45/StreamForge_Multiplatform/releases/download/webos-v1.0.3/com.streamforge.webos_1.0.3_all.ipk)
+<!-- END_RELEASE_WEBOS -->
+
+**Linux quick install:** `sudo apt install ./StreamForge-Desktop-1.4.3.deb` (Debian/Ubuntu), `sudo dnf install ./StreamForge-Desktop-1.4.3.rpm` (Fedora/RHEL/openSUSE), `sudo pacman -U StreamForge-Desktop-1.4.3.pkg.tar.zst` (Arch/Manjaro).
+
+*All downloads are also available on the [Releases](https://github.com/Ludix45/StreamForge_Multiplatform/releases) page.*
 
 ---
 
@@ -86,8 +107,11 @@ To build and package the desktop application:
 # Windows MSI
 ./gradlew :desktopApp:packageMsi
 
-# Linux DEB
-./gradlew :desktopApp:packageDeb
+# Linux DEB / RPM
+./gradlew :desktopApp:packageDeb :desktopApp:packageRpm
+
+# Linux Arch package (.pkg.tar.zst) via container
+./gradlew :desktopApp:createDistributable
 
 # macOS DMG
 ./gradlew :desktopApp:packageDmg

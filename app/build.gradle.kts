@@ -54,16 +54,16 @@ android {
   productFlavors {
     create("mobile") {
       dimension = "device"
-      versionCode = 9
-      versionName = "1.4.3"
+      versionCode = 10
+      versionName = "1.4.4"
       buildConfigField("String", "UPDATE_TAG_PREFIX", "\"android-v\"")
       buildConfigField("String", "UPDATE_ASSET_KIND", "\"mobile\"")
     }
     create("tv") {
       dimension = "device"
       applicationIdSuffix = ".tv"
-      versionCode = 3
-      versionName = "1.0.2"
+      versionCode = 4
+      versionName = "1.0.3"
       resValue("string", "app_name", "StreamForge TV")
       buildConfigField("String", "UPDATE_TAG_PREFIX", "\"tv-v\"")
       buildConfigField("String", "UPDATE_ASSET_KIND", "\"tv\"")

@@ -32,9 +32,11 @@ import javax.swing.BoxLayout
 import javax.swing.DefaultComboBoxModel
 import javax.swing.JButton
 import javax.swing.JComboBox
+import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JList
 import javax.swing.JPanel
+import javax.swing.JProgressBar
 import javax.swing.JScrollPane
 import javax.swing.JSlider
 import javax.swing.ListCellRenderer
@@ -65,6 +67,7 @@ fun EmbeddedLibMpvPlayer(
     strings: DesktopStrings = DesktopItalianStrings,
     episodes: List<Episode> = emptyList(),
     seasons: List<Season> = emptyList(),
+    episodeProgress: Map<Long, EpisodeProgressInfo> = emptyMap(),
     selectedSeasonNumber: Int? = null,
     recommendations: List<MediaItem> = emptyList(),
     isMovie: Boolean = false,
@@ -101,8 +104,8 @@ fun EmbeddedLibMpvPlayer(
     LaunchedEffect(url, title, headers, resumeAtMillis, hasNext, providerLanguage) {
         player.open(url, title, headers, resumeAtMillis, hasNext, providerLanguage)
     }
-    LaunchedEffect(episodes, seasons, selectedSeasonNumber, recommendations, isMovie) {
-        player.updateSheet(episodes, seasons, selectedSeasonNumber, recommendations, isMovie)
+    LaunchedEffect(episodes, seasons, episodeProgress, selectedSeasonNumber, recommendations, isMovie) {
+        player.updateSheet(episodes, seasons, episodeProgress, selectedSeasonNumber, recommendations, isMovie)
     }
     LaunchedEffect(isFullscreen) {
         player.setFullscreen(isFullscreen)
@@ -176,6 +179,7 @@ private class LibMpvHost(
     private var sheetVisible = false
     private var sheetEpisodes: List<Episode> = emptyList()
     private var sheetSeasons: List<Season> = emptyList()
+    private var sheetEpisodeProgress: Map<Long, EpisodeProgressInfo> = emptyMap()
     private var sheetSelectedSeason: Int? = null
     private var sheetRecommendations: List<MediaItem> = emptyList()
     private var sheetIsMovie = false
@@ -384,12 +388,14 @@ private class LibMpvHost(
     fun updateSheet(
         episodes: List<Episode>,
         seasons: List<Season>,
+        episodeProgress: Map<Long, EpisodeProgressInfo>,
         selectedSeasonNumber: Int?,
         recommendations: List<MediaItem>,
         isMovie: Boolean
     ) {
         sheetEpisodes = episodes
         sheetSeasons = seasons
+        sheetEpisodeProgress = episodeProgress
         sheetSelectedSeason = selectedSeasonNumber
         sheetRecommendations = recommendations
         sheetIsMovie = isMovie
@@ -460,16 +466,46 @@ private class LibMpvHost(
                 sheetContent.add(JLabel(strings.loading).apply { foreground = Color(0x94, 0xA3, 0xB8) })
             } else {
                 sheetEpisodes.forEach { ep ->
-                    sheetContent.add(sheetActionButton("E${ep.number}   ${ep.name}") {
-                        toggleSheet()
-                        onPlayEpisode(ep)
-                    })
+                    sheetContent.add(sheetEpisodeButton(ep, sheetEpisodeProgress[ep.id]))
                     sheetContent.add(Box.createVerticalStrut(6))
                 }
             }
         }
         sheetContent.revalidate()
         sheetContent.repaint()
+    }
+
+    private fun sheetEpisodeButton(ep: Episode, progress: EpisodeProgressInfo?): JComponent {
+        val showProgress = progress != null && progress.durationMs > 0L && progress.positionMs > 0L
+        val label = buildString {
+            append("E${ep.number}   ${ep.name}")
+            if (showProgress) {
+                append("   ${(progress!!.fraction * 100).toInt()}%")
+                if (progress.isCompleted) append("  ✓")
+            }
+        }
+        val button = sheetActionButton(label) {
+            toggleSheet()
+            onPlayEpisode(ep)
+        }
+        if (!showProgress) return button
+        val wrapper = JPanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS)
+            background = Color(0x12, 0x16, 0x1F)
+            alignmentX = Component.LEFT_ALIGNMENT
+            maximumSize = Dimension(Int.MAX_VALUE, 50)
+        }
+        wrapper.add(button)
+        wrapper.add(JProgressBar(0, 100).apply {
+            value = (progress!!.fraction * 100).toInt()
+            isBorderPainted = false
+            isStringPainted = false
+            preferredSize = Dimension(0, 4)
+            maximumSize = Dimension(Int.MAX_VALUE, 4)
+            foreground = Color(0xFF, 0x6D, 0x00)
+            background = Color(0x2A, 0x30, 0x3C)
+        })
+        return wrapper
     }
 
     private fun sheetActionButton(label: String, onClick: () -> Unit) = JButton(label).apply {
@@ -598,7 +634,13 @@ private class LibMpvHost(
             command("seek ${resumeAtMs / 1000.0} absolute")
             resumeAtMs = 0L
         }
-        if (positionMs > 0 && kotlin.math.abs(positionMs - lastSavedMs) >= 3_000L) {
+        val eofReached = runCatching { property("eof-reached") == "yes" }.getOrDefault(false)
+        if (eofReached && durationMs > 0 && lastSavedMs < durationMs) {
+            // A fine video salva la durata piena: barra completa e stato "visto".
+            positionMs = durationMs
+            lastSavedMs = durationMs
+            onProgress(durationMs, durationMs)
+        } else if (positionMs > 0 && kotlin.math.abs(positionMs - lastSavedMs) >= 3_000L) {
             lastSavedMs = positionMs
             onProgress(positionMs, durationMs)
         }

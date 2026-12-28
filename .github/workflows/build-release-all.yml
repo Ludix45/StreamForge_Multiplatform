@@ -29,7 +29,7 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Mobile (1.4.2) & TV (1.0.1) APKs
+      - name: Build Mobile (1.4.3) & TV (1.0.2) APKs
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
@@ -43,8 +43,8 @@ jobs:
           mkdir -p dist-android
           MOBILE_APK=$(find app/build/outputs/apk/mobile/release -name "*.apk" | head -n 1)
           TV_APK=$(find app/build/outputs/apk/tv/release -name "*.apk" | head -n 1)
-          cp "$MOBILE_APK" dist-android/StreamForge-Android-1.4.2.apk
-          cp "$TV_APK" dist-android/StreamForge-TV-1.0.1.apk
+          cp "$MOBILE_APK" dist-android/StreamForge-Android-1.4.3.apk
+          cp "$TV_APK" dist-android/StreamForge-TV-1.0.2.apk
           ls -lh dist-android/
 
       - uses: actions/upload-artifact@v4
@@ -53,7 +53,7 @@ jobs:
           path: dist-android/*.apk
 
   build-desktop-linux:
-    name: Build Desktop Linux DEB (1.4.1)
+    name: Build Desktop Linux DEB (1.4.2)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -78,7 +78,7 @@ jobs:
         run: |
           mkdir -p dist-desktop-linux
           DEB_FILE=$(find desktopApp/build/compose/binaries -name "*.deb" | head -n 1)
-          cp "$DEB_FILE" dist-desktop-linux/StreamForge-Desktop-1.4.1.deb
+          cp "$DEB_FILE" dist-desktop-linux/StreamForge-Desktop-1.4.2.deb
           ls -lh dist-desktop-linux/
 
       - uses: actions/upload-artifact@v4
@@ -87,7 +87,7 @@ jobs:
           path: dist-desktop-linux/*.deb
 
   build-desktop-windows:
-    name: Build Desktop Windows MSI (1.4.1)
+    name: Build Desktop Windows MSI (1.4.2)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -112,7 +112,7 @@ jobs:
         run: |
           mkdir -p dist-desktop-win
           MSI_FILE=$(find desktopApp/build/compose/binaries -name "*.msi" | head -n 1)
-          cp "$MSI_FILE" dist-desktop-win/StreamForge-Desktop-1.4.1.msi
+          cp "$MSI_FILE" dist-desktop-win/StreamForge-Desktop-1.4.2.msi
           ls -lh dist-desktop-win/
 
       - uses: actions/upload-artifact@v4
@@ -121,7 +121,7 @@ jobs:
           path: dist-desktop-win/*.msi
 
   build-webos:
-    name: Package LG webOS IPK (1.0.1)
+    name: Package LG webOS IPK (1.0.2)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -176,23 +176,23 @@ jobs:
             fi
           }
 
-          publish_rel "android-v1.4.2" \
-            "StreamForge Android 1.4.2" \
-            "Pre-release Android Mobile dal branch \`Test\` (versionCode 8). Include la schermata di aggiornamento all'avvio con controllo sulla branch corrispondente, download riprendibile (HTTP Range) e installazione in-place che conserva dati, preferiti e cronologia." \
-            artifacts/android-apks/StreamForge-Android-1.4.2.apk
+          publish_rel "android-v1.4.3" \
+            "StreamForge Android 1.4.3" \
+            "Pre-release Android Mobile dal branch \`Test\` (versionCode 9). Include la schermata di aggiornamento all'avvio con controllo sulla branch corrispondente, download riprendibile (HTTP Range) e installazione in-place che conserva dati, preferiti e cronologia." \
+            artifacts/android-apks/StreamForge-Android-1.4.3.apk
 
-          publish_rel "tv-v1.0.1" \
-            "StreamForge Android TV 1.0.1" \
-            "Pre-release Android TV dal branch \`Test\` (versionCode 2, package \`com.streamforge.tv\`). Include la schermata di aggiornamento 10-foot all'avvio con navigazione D-pad, download riprendibile e installazione in-place." \
-            artifacts/android-apks/StreamForge-TV-1.0.1.apk
+          publish_rel "tv-v1.0.2" \
+            "StreamForge Android TV 1.0.2" \
+            "Pre-release Android TV dal branch \`Test\` (versionCode 3, package \`com.streamforge.tv\`). Include la schermata di aggiornamento 10-foot all'avvio con navigazione D-pad, download riprendibile e installazione in-place." \
+            artifacts/android-apks/StreamForge-TV-1.0.2.apk
 
-          publish_rel "desktop-v1.4.1" \
-            "StreamForge Desktop 1.4.1" \
+          publish_rel "desktop-v1.4.2" \
+            "StreamForge Desktop 1.4.2" \
             "Pre-release Desktop dal branch \`Test\`. Include la schermata di aggiornamento all'avvio con controllo sulla branch corrispondente, download riprendibile dell'installer e aggiornamento in-place che conserva impostazioni, preferiti e cronologia." \
-            artifacts/desktop-windows/StreamForge-Desktop-1.4.1.msi \
-            artifacts/desktop-linux/StreamForge-Desktop-1.4.1.deb
+            artifacts/desktop-windows/StreamForge-Desktop-1.4.2.msi \
+            artifacts/desktop-linux/StreamForge-Desktop-1.4.2.deb
 
-          publish_rel "webos-v1.0.1" \
-            "StreamForge LG webOS 1.0.1" \
+          publish_rel "webos-v1.0.2" \
+            "StreamForge LG webOS 1.0.2" \
             "Pre-release LG webOS dal branch \`Test\` (\`com.streamforge.webos\`). Include la schermata di aggiornamento all'avvio con controllo sulla branch corrispondente e download del nuovo IPK conservando i dati locali." \
-            artifacts/webos-ipk/com.streamforge.webos_1.0.1_all.ipk
+            artifacts/webos-ipk/com.streamforge.webos_1.0.2_all.ipk

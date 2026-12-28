@@ -31,6 +31,11 @@ data class Season(
     val episodes: List<Episode>
 ) : Serializable
 
+data class RecommendationSeed(
+    val name: String,
+    val isMovie: Boolean
+)
+
 data class VideoParams(
     val token: String,
     val expires: String,

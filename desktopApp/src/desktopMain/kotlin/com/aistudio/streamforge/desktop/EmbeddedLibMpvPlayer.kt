@@ -9,6 +9,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.SwingPanel
+import com.example.data.model.Episode
+import com.example.data.model.MediaItem
+import com.example.data.model.Season
 import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.Pointer
@@ -22,14 +25,17 @@ import java.awt.Font
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.Box
+import javax.swing.BoxLayout
 import javax.swing.DefaultComboBoxModel
 import javax.swing.JButton
 import javax.swing.JComboBox
 import javax.swing.JLabel
 import javax.swing.JList
 import javax.swing.JPanel
+import javax.swing.JScrollPane
 import javax.swing.JSlider
 import javax.swing.ListCellRenderer
 import javax.swing.Timer
@@ -56,7 +62,15 @@ fun EmbeddedLibMpvPlayer(
     onCopyLink: (() -> Unit)? = null,
     providerLanguage: String? = null,
     onSwitchProviderLanguage: ((String, Long) -> Unit)? = null,
-    strings: DesktopStrings = DesktopItalianStrings
+    strings: DesktopStrings = DesktopItalianStrings,
+    episodes: List<Episode> = emptyList(),
+    seasons: List<Season> = emptyList(),
+    selectedSeasonNumber: Int? = null,
+    recommendations: List<MediaItem> = emptyList(),
+    isMovie: Boolean = false,
+    onSelectSeason: (Int) -> Unit = {},
+    onPlayEpisode: (Episode) -> Unit = {},
+    onOpenRecommendation: (MediaItem) -> Unit = {}
 ) {
     val latestBack by rememberUpdatedState(onBack)
     val latestNext by rememberUpdatedState(onNext)
@@ -65,6 +79,9 @@ fun EmbeddedLibMpvPlayer(
     val latestToggleFullscreen by rememberUpdatedState(onToggleFullscreen)
     val latestCopyLink by rememberUpdatedState(onCopyLink)
     val latestSwitchLang by rememberUpdatedState(onSwitchProviderLanguage)
+    val latestSelectSeason by rememberUpdatedState(onSelectSeason)
+    val latestPlayEpisode by rememberUpdatedState(onPlayEpisode)
+    val latestOpenRecommendation by rememberUpdatedState(onOpenRecommendation)
     val player = remember {
         LibMpvHost(
             { latestBack() },
@@ -74,12 +91,18 @@ fun EmbeddedLibMpvPlayer(
             { latestToggleFullscreen() },
             { latestCopyLink?.invoke() },
             { lang, pos -> latestSwitchLang?.invoke(lang, pos) },
-            strings
+            strings,
+            { latestSelectSeason(it) },
+            { latestPlayEpisode(it) },
+            { latestOpenRecommendation(it) }
         )
     }
     DisposableEffect(player) { onDispose { player.release() } }
     LaunchedEffect(url, title, headers, resumeAtMillis, hasNext, providerLanguage) {
         player.open(url, title, headers, resumeAtMillis, hasNext, providerLanguage)
+    }
+    LaunchedEffect(episodes, seasons, selectedSeasonNumber, recommendations, isMovie) {
+        player.updateSheet(episodes, seasons, selectedSeasonNumber, recommendations, isMovie)
     }
     LaunchedEffect(isFullscreen) {
         player.setFullscreen(isFullscreen)
@@ -108,6 +131,9 @@ private class LibMpvHost(
     private val onCopyLink: () -> Unit,
     private val onSwitchProviderLanguage: (String, Long) -> Unit,
     private val strings: DesktopStrings,
+    private val onSelectSeason: (Int) -> Unit,
+    private val onPlayEpisode: (Episode) -> Unit,
+    private val onOpenRecommendation: (MediaItem) -> Unit,
 ) {
     private val video = MpvCanvas()
     private var api: LibMpvApi? = null
@@ -144,6 +170,15 @@ private class LibMpvHost(
     private lateinit var subsCombo: JComboBox<String>
     private lateinit var seekSlider: JSlider
     private lateinit var fsBtn: JButton
+    private lateinit var sheetBtn: JButton
+    private lateinit var sheetPanel: JPanel
+    private lateinit var sheetContent: JPanel
+    private var sheetVisible = false
+    private var sheetEpisodes: List<Episode> = emptyList()
+    private var sheetSeasons: List<Season> = emptyList()
+    private var sheetSelectedSeason: Int? = null
+    private var sheetRecommendations: List<MediaItem> = emptyList()
+    private var sheetIsMovie = false
 
     val root: JPanel = JPanel(BorderLayout()).apply {
         background = Color.BLACK
@@ -325,6 +360,10 @@ private class LibMpvHost(
         }.apply { isVisible = false }
         bottomRow.add(langBtn)
 
+        // Pull-up content sheet (episodes for series, recommended movies for films)
+        sheetBtn = playerButton("☰ ${strings.episodes}") { toggleSheet() }
+        bottomRow.add(sheetBtn)
+
         // Zoom / Fit Toggle
         zoomBtn = playerButton(strings.zoomFit) {
             toggleZoom()
@@ -340,6 +379,110 @@ private class LibMpvHost(
 
         panel.add(bottomRow, BorderLayout.CENTER)
         return panel
+    }
+
+    fun updateSheet(
+        episodes: List<Episode>,
+        seasons: List<Season>,
+        selectedSeasonNumber: Int?,
+        recommendations: List<MediaItem>,
+        isMovie: Boolean
+    ) {
+        sheetEpisodes = episodes
+        sheetSeasons = seasons
+        sheetSelectedSeason = selectedSeasonNumber
+        sheetRecommendations = recommendations
+        sheetIsMovie = isMovie
+        EventQueue.invokeLater {
+            if (::sheetBtn.isInitialized) {
+                sheetBtn.text = if (isMovie) "☰ ${strings.recommendedForYou}" else "☰ ${strings.episodes}"
+            }
+            if (sheetVisible) rebuildSheet()
+        }
+    }
+
+    private fun toggleSheet() {
+        sheetVisible = !sheetVisible
+        EventQueue.invokeLater {
+            sheetPanel.isVisible = sheetVisible
+            sheetBtn.background = if (sheetVisible) Color(0xFF, 0x6D, 0x00) else Color(0x1A, 0x20, 0x2C)
+            sheetBtn.foreground = if (sheetVisible) Color(0x0A, 0x0C, 0x10) else Color(0xF1, 0xF5, 0xF9)
+            if (sheetVisible) rebuildSheet()
+            root.revalidate()
+            root.repaint()
+        }
+    }
+
+    private fun rebuildSheet() {
+        if (!::sheetContent.isInitialized) return
+        sheetContent.removeAll()
+        val title = JLabel(if (sheetIsMovie) strings.recommendedForYou else strings.episodes).apply {
+            foreground = Color(0xF1, 0xF5, 0xF9)
+            font = font.deriveFont(Font.BOLD, 16f)
+            alignmentX = Component.LEFT_ALIGNMENT
+            border = EmptyBorder(4, 4, 10, 4)
+        }
+        sheetContent.add(title)
+        if (sheetIsMovie) {
+            if (sheetRecommendations.isEmpty()) {
+                sheetContent.add(JLabel(strings.loading).apply { foreground = Color(0x94, 0xA3, 0xB8) })
+            } else {
+                sheetRecommendations.forEach { rec ->
+                    val label = buildString {
+                        append(rec.name)
+                        rec.year?.takeIf { it.isNotBlank() }?.let { append("  ($it)") }
+                        rec.voteAverage?.let { append("   ★ " + String.format(Locale.US, "%.1f", it)) }
+                    }
+                    sheetContent.add(sheetActionButton(label) {
+                        toggleSheet()
+                        onOpenRecommendation(rec)
+                    })
+                    sheetContent.add(Box.createVerticalStrut(6))
+                }
+            }
+        } else {
+            if (sheetSeasons.size > 1) {
+                val chips = JPanel(FlowLayout(FlowLayout.LEFT, 6, 4)).apply {
+                    background = Color(0x12, 0x16, 0x1F)
+                    alignmentX = Component.LEFT_ALIGNMENT
+                }
+                sheetSeasons.forEach { season ->
+                    val active = season.number == (sheetSelectedSeason ?: sheetSeasons.firstOrNull()?.number)
+                    chips.add(playerButton("S${season.number}",
+                        bgColor = if (active) Color(0xFF, 0x6D, 0x00) else Color(0x1A, 0x20, 0x2C),
+                        fgColor = if (active) Color(0x0A, 0x0C, 0x10) else Color(0xF1, 0xF5, 0xF9)
+                    ) { onSelectSeason(season.number) })
+                }
+                sheetContent.add(chips)
+                sheetContent.add(Box.createVerticalStrut(8))
+            }
+            if (sheetEpisodes.isEmpty()) {
+                sheetContent.add(JLabel(strings.loading).apply { foreground = Color(0x94, 0xA3, 0xB8) })
+            } else {
+                sheetEpisodes.forEach { ep ->
+                    sheetContent.add(sheetActionButton("E${ep.number}   ${ep.name}") {
+                        toggleSheet()
+                        onPlayEpisode(ep)
+                    })
+                    sheetContent.add(Box.createVerticalStrut(6))
+                }
+            }
+        }
+        sheetContent.revalidate()
+        sheetContent.repaint()
+    }
+
+    private fun sheetActionButton(label: String, onClick: () -> Unit) = JButton(label).apply {
+        background = Color(0x1A, 0x20, 0x2C)
+        foreground = Color(0xF1, 0xF5, 0xF9)
+        isBorderPainted = false
+        isFocusPainted = false
+        horizontalAlignment = javax.swing.SwingConstants.LEFT
+        border = EmptyBorder(10, 12, 10, 12)
+        font = font.deriveFont(Font.BOLD, 13f)
+        alignmentX = Component.LEFT_ALIGNMENT
+        maximumSize = Dimension(Int.MAX_VALUE, 44)
+        addActionListener { onClick() }
     }
 
     private fun toggleZoom() {
@@ -466,6 +609,25 @@ private class LibMpvHost(
     init {
         controls = createControls()
         root.add(controls, BorderLayout.SOUTH)
+
+        sheetPanel = JPanel(BorderLayout()).apply {
+            background = Color(0x12, 0x16, 0x1F)
+            border = EmptyBorder(14, 14, 14, 14)
+            preferredSize = Dimension(380, 0)
+            isVisible = false
+        }
+        sheetContent = JPanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS)
+            background = Color(0x12, 0x16, 0x1F)
+        }
+        val sheetScroll = JScrollPane(sheetContent).apply {
+            border = null
+            background = Color(0x12, 0x16, 0x1F)
+            verticalScrollBarPolicy = JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED
+            horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
+        }
+        sheetPanel.add(sheetScroll, BorderLayout.CENTER)
+        root.add(sheetPanel, BorderLayout.EAST)
         
         val mouseListener = object : MouseAdapter() {
             override fun mouseMoved(e: MouseEvent) {

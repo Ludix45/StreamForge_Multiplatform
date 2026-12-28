@@ -62,6 +62,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.focus.focusModifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.media3.common.MediaItem as MediaItem3
 import androidx.media3.common.MimeTypes
@@ -152,6 +153,18 @@ fun AppNavigator(viewModel: MainViewModel) {
         }
 
         var showUpdateGate by remember { mutableStateOf(true) }
+        val isHomeLoading by viewModel.isHomeLoading.collectAsStateWithLifecycle()
+        var showSplash by remember { mutableStateOf(true) }
+
+        LaunchedEffect(Unit) {
+            viewModel.loadHomeData()
+        }
+        LaunchedEffect(isHomeLoading) {
+            if (!isHomeLoading) {
+                delay(250)
+                showSplash = false
+            }
+        }
 
         if (currentScreen == Screen.PLAYER) {
             PlayerScreen(
@@ -380,6 +393,9 @@ fun AppNavigator(viewModel: MainViewModel) {
         }
         if (showUpdateGate) {
             AppUpdateOverlay(onDismiss = { showUpdateGate = false })
+        }
+        if (showSplash) {
+            AppSplashScreen()
         }
     }
 }
@@ -612,81 +628,216 @@ fun HomeScreen(
         viewModel.loadHomeData()
     }
 
+    val heroItems = remember(trendingSeries, trendingMovies) {
+        (trendingSeries.take(4) + trendingMovies.take(4)).distinctBy { it.id }
+    }
+    val heroPagerState = rememberPagerState(pageCount = { heroItems.size })
+    LaunchedEffect(heroItems.size) {
+        if (heroItems.size > 1) {
+            while (true) {
+                delay(5500)
+                heroPagerState.animateScrollToPage((heroPagerState.currentPage + 1) % heroItems.size)
+            }
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 80.dp) // Leave space for bottom nav
+        contentPadding = PaddingValues(bottom = 96.dp) // Leave space for bottom nav
     ) {
-        // Hero Section
+        // Rotating cinematic billboard (Netflix / Prime Video style)
         item {
-            val heroItem = trendingSeries.firstOrNull() ?: trendingMovies.firstOrNull()
             if (homeError != null) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(250.dp),
+                        .height(280.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        homeError ?: "Errore",
-                        color = Color.Red,
-                        modifier = Modifier.padding(16.dp)
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(Icons.Default.WifiOff, null, tint = ForgeOrange, modifier = Modifier.size(42.dp))
+                        Text(
+                            homeError ?: "Errore",
+                            color = SoftWhite,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 24.dp)
+                        )
+                        Button(
+                            onClick = { viewModel.loadHomeData(force = true) },
+                            colors = ButtonDefaults.buttonColors(containerColor = ForgeOrange, contentColor = Color.Black)
+                        ) { Text(s.update_now) }
+                    }
                 }
-            } else if (heroItem != null) {
+            } else if (heroItems.isNotEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(450.dp)
+                        .height(500.dp)
                         .background(DarkSurface)
-                        .clickable {
-                            viewModel.selectMediaItem(heroItem)
-                            onNavigateToDetails()
-                        }
                 ) {
-                    AsyncImage(
-                        model = heroItem.posterUrl,
-                        contentDescription = "Hero Image",
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
-                    // Gradient overlay
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color.Transparent,
-                                        Color(0xAA000000),
-                                        DarkBackground
-                                    ),
-                                    startY = 0f
+                    HorizontalPager(
+                        state = heroPagerState,
+                        modifier = Modifier.fillMaxSize()
+                    ) { page ->
+                        val heroItem = heroItems[page]
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clickable {
+                                    viewModel.selectMediaItem(heroItem)
+                                    onNavigateToDetails()
+                                }
+                        ) {
+                            AsyncImage(
+                                model = heroItem.backdropUrl ?: heroItem.posterUrl,
+                                contentDescription = heroItem.name,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(
+                                                DarkBackground.copy(alpha = 0.25f),
+                                                Color.Transparent,
+                                                Color(0x99000000),
+                                                DarkBackground
+                                            )
+                                        )
+                                    )
+                            )
+                            // Brand header over the billboard
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(start = 16.dp, top = 18.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.streamforge_logo),
+                                    contentDescription = "StreamForge",
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .border(1.5.dp, ForgeOrange, CircleShape)
                                 )
-                            )
-                    )
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(16.dp)
-                    ) {
-                        Text(
-                            text = heroItem.name,
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            ),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Default.PlayArrow,
-                                contentDescription = "Play",
-                                tint = ForgeOrange
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(s.details_play, color = ForgeOrange, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = "STREAMFORGE",
+                                    color = SoftWhite,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 17.sp,
+                                    letterSpacing = 1.4.sp
+                                )
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .fillMaxWidth()
+                                    .padding(start = 20.dp, end = 20.dp, bottom = 44.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(ForgeOrange)
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    ) {
+                                        Text(
+                                            text = if (heroItem.isMovie) (if (appLanguage == "it") "FILM" else "MOVIE") else (if (appLanguage == "it") "SERIE TV" else "TV SERIES"),
+                                            color = Color.Black,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                    heroItem.voteAverage?.let { rating ->
+                                        Text(
+                                            text = "★ ${String.format("%.1f", rating)}",
+                                            color = ForgeGold,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    heroItem.year?.takeIf { it.isNotBlank() }?.let {
+                                        Text(it, color = SteelGrey, fontSize = 13.sp)
+                                    }
+                                }
+                                Text(
+                                    text = heroItem.name,
+                                    style = MaterialTheme.typography.displayLarge.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White,
+                                        fontSize = 32.sp,
+                                        lineHeight = 36.sp
+                                    ),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                heroItem.overview?.takeIf { it.isNotBlank() }?.let {
+                                    Text(
+                                        text = it,
+                                        color = BodyWhite,
+                                        fontSize = 13.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Button(
+                                        onClick = {
+                                            viewModel.selectMediaItem(heroItem)
+                                            onNavigateToDetails()
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                                        modifier = Modifier.height(42.dp)
+                                    ) {
+                                        Icon(Icons.Default.PlayArrow, "Play", tint = Color.Black, modifier = Modifier.size(20.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(s.details_play, color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            viewModel.selectMediaItem(heroItem)
+                                            onNavigateToDetails()
+                                        },
+                                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.Black.copy(alpha = 0.35f), contentColor = Color.White),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                        modifier = Modifier.height(42.dp)
+                                    ) {
+                                        Icon(Icons.Default.Info, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (appLanguage == "it") "Dettagli" else "More info", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // Pager dots
+                    if (heroItems.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            repeat(heroItems.size) { index ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = if (index == heroPagerState.currentPage) 20.dp else 6.dp, height = 6.dp)
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(if (index == heroPagerState.currentPage) ForgeOrange else Color.White.copy(alpha = 0.35f))
+                                )
+                            }
                         }
                     }
                 }
@@ -694,7 +845,7 @@ fun HomeScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(250.dp),
+                        .height(280.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     CircularProgressIndicator(color = ForgeOrange)
@@ -782,11 +933,12 @@ fun ContinueWatchingRow(
         ) {
             items(items) { item ->
                 Card(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = DarkSurfaceVariant),
+                    border = BorderStroke(1.dp, SubtleBorder),
                     modifier = Modifier
-                        .width(160.dp)
-                        .height(240.dp)
+                        .width(216.dp)
+                        .height(128.dp)
                         .clickable { onNavigateToDetails(item) }
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -879,28 +1031,41 @@ fun HomeCarousel(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 12.dp)
+            .padding(vertical = 10.dp)
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            color = Color.White,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(ForgeOrange)
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = SoftWhite
+            )
+        }
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(items) { item ->
+            items(items, key = { it.id }) { item ->
                 val progressEntry = continueWatchingList.find { it.mediaId == item.id }
                 Card(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = DarkSurfaceVariant),
                     border = androidx.compose.foundation.BorderStroke(1.dp, SubtleBorder),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
                     modifier = Modifier
-                        .width(136.dp)
-                        .height(204.dp)
+                        .width(148.dp)
+                        .height(224.dp)
+                        .clip(RoundedCornerShape(18.dp))
                         .clickable {
                             viewModel.selectMediaItem(item)
                             onNavigateToDetails()
@@ -921,16 +1086,25 @@ fun HomeCarousel(
                         }
                         AsyncImage(
                             model = item.posterUrl,
-                            contentDescription = "Poster of ${item.name}",
+                            contentDescription = item.name,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(Color.Transparent, Color.Transparent, Color.Black.copy(alpha = 0.88f))
+                                    )
+                                )
                         )
 
                         item.voteAverage?.let { rating ->
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .padding(6.dp)
+                                    .padding(8.dp)
                                     .background(
                                         Color.Black.copy(alpha = 0.72f),
                                         RoundedCornerShape(8.dp)
@@ -953,7 +1127,7 @@ fun HomeCarousel(
                                 progress = { progress.coerceIn(0f, 1f) },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(3.dp)
+                                    .height(4.dp)
                                     .align(Alignment.BottomCenter),
                                 color = ForgeOrange,
                                 trackColor = Color.White.copy(alpha = 0.2f)
@@ -966,7 +1140,7 @@ fun HomeCarousel(
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopStart)
-                                    .padding(4.dp)
+                                    .padding(8.dp)
                                     .background(
                                         Color.Black.copy(alpha = 0.6f),
                                         RoundedCornerShape(4.dp)
@@ -980,6 +1154,30 @@ fun HomeCarousel(
                                     fontWeight = FontWeight.Bold
                                 )
                             }
+                        }
+
+                        // Title overlay at the bottom (Netflix-style poster card)
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .padding(start = 10.dp, end = 10.dp, bottom = if (progressEntry != null) 10.dp else 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            Text(
+                                text = item.name,
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = listOfNotNull(item.type.uppercase(), item.year?.takeIf { it.isNotBlank() }).joinToString(" · "),
+                                color = SteelGrey,
+                                fontSize = 10.sp,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
@@ -2616,10 +2814,15 @@ fun PlayerScreen(
     val resumePosition by viewModel.playbackResumePosition.collectAsStateWithLifecycle()
     val currentEpisode by viewModel.currentPlayingEpisode.collectAsStateWithLifecycle()
     val currentSeason by viewModel.currentPlayingSeason.collectAsStateWithLifecycle()
+    val episodes by viewModel.episodes.collectAsStateWithLifecycle()
+    val seasons by viewModel.seasons.collectAsStateWithLifecycle()
+    val selectedSeasonNumber by viewModel.selectedSeasonNumber.collectAsStateWithLifecycle()
+    val playerRecommendations by viewModel.playerRecommendations.collectAsStateWithLifecycle()
 
     val currentStreamUrl = streamUrl ?: ""
     var isControllerVisible by remember { mutableStateOf(true) }
     var showMirrorOptions by remember { mutableStateOf(false) }
+    var showPlayerSheet by remember { mutableStateOf(false) }
     var showSubtitlesMenu by remember { mutableStateOf(false) }
     var showAudioLanguageMenu by remember { mutableStateOf(false) }
     var showExtraControls by remember { mutableStateOf(false) }
@@ -2991,6 +3194,60 @@ fun PlayerScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(top = 16.dp, end = 16.dp)
             ) {
+                // Tendina player: episodi per le serie, film consigliati per i film
+                IconButton(
+                    onClick = { showPlayerSheet = true },
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PlaylistPlay,
+                        contentDescription = if (activeItem?.isMovie == true) s.recommended_for_you else s.details_episodes,
+                        tint = Color.White
+                    )
+                }
+
+                // Pulsante principale: TV indipendente (link diretto)
+                IconButton(
+                    onClick = {
+                        if (currentStreamUrl.isBlank()) {
+                            android.widget.Toast.makeText(context, castNotReadyText, android.widget.Toast.LENGTH_SHORT).show()
+                        } else {
+                            val activity = context as? Activity
+                            if (activity != null) {
+                                castReloadKey++
+                                val livePosition = runCatching { exoPlayer.currentPosition }.getOrDefault(0L)
+                                val castPosition = if (livePosition > 0L) livePosition else resumePosition
+                                com.example.cast.CastManager.showDeviceChooser(
+                                    activity,
+                                    com.example.cast.CastRequest(
+                                        streamUrl = currentStreamUrl,
+                                        provider = provider,
+                                        title = castTitle.ifBlank { "StreamForge" },
+                                        subtitle = castSubtitle,
+                                        positionMs = castPosition
+                                    ),
+                                    direct = true
+                                )
+                            } else {
+                                android.widget.Toast.makeText(context, castNotReadyText, android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(if (tvPlaybackActive) ForgeOrange else Color.Black.copy(alpha = 0.55f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Cast,
+                        contentDescription = s.player_cast_direct_tv,
+                        tint = if (tvPlaybackActive) Color.Black else Color.White
+                    )
+                }
+
                 // Pulsante "Menu" principale che attiva gli altri
                 IconButton(
                     onClick = { showExtraControls = !showExtraControls },
@@ -3145,79 +3402,6 @@ fun PlayerScreen(
                                 modifier = Modifier.background(Color(0xFF2C2C2C))
                             ) {
                                 androidx.compose.material3.DropdownMenuItem(
-                                    text = { Text(s.player_cast_tv, color = Color.White) },
-                                    onClick = {
-                                        showMirrorOptions = false
-                                        if (currentStreamUrl.isBlank()) {
-                                            android.widget.Toast.makeText(
-                                                context,
-                                                castNotReadyText,
-                                                android.widget.Toast.LENGTH_SHORT
-                                            ).show()
-                                        } else {
-                                            val activity = context as? Activity
-                                            if (activity != null) {
-                                                castReloadKey++
-                                                val livePosition = runCatching { exoPlayer.currentPosition }.getOrDefault(0L)
-                                                val castPosition = if (livePosition > 0L) livePosition else resumePosition
-                                                com.example.cast.CastManager.showDeviceChooser(
-                                                    activity,
-                                                    com.example.cast.CastRequest(
-                                                        streamUrl = currentStreamUrl,
-                                                        provider = provider,
-                                                        title = castTitle.ifBlank { "StreamForge" },
-                                                        subtitle = castSubtitle,
-                                                        positionMs = castPosition
-                                                    )
-                                                )
-                                            } else {
-                                                android.widget.Toast.makeText(
-                                                    context,
-                                                    castNotReadyText,
-                                                    android.widget.Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        }
-                                    }
-                                )
-                                androidx.compose.material3.DropdownMenuItem(
-                                    text = { Text(s.player_cast_direct_tv, color = Color.White) },
-                                    onClick = {
-                                        showMirrorOptions = false
-                                        if (currentStreamUrl.isBlank()) {
-                                            android.widget.Toast.makeText(
-                                                context,
-                                                castNotReadyText,
-                                                android.widget.Toast.LENGTH_SHORT
-                                            ).show()
-                                        } else {
-                                            val activity = context as? Activity
-                                            if (activity != null) {
-                                                castReloadKey++
-                                                val livePosition = runCatching { exoPlayer.currentPosition }.getOrDefault(0L)
-                                                val castPosition = if (livePosition > 0L) livePosition else resumePosition
-                                                com.example.cast.CastManager.showDeviceChooser(
-                                                    activity,
-                                                    com.example.cast.CastRequest(
-                                                        streamUrl = currentStreamUrl,
-                                                        provider = provider,
-                                                        title = castTitle.ifBlank { "StreamForge" },
-                                                        subtitle = castSubtitle,
-                                                        positionMs = castPosition
-                                                    ),
-                                                    direct = true
-                                                )
-                                            } else {
-                                                android.widget.Toast.makeText(
-                                                    context,
-                                                    castNotReadyText,
-                                                    android.widget.Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        }
-                                    }
-                                )
-                                androidx.compose.material3.DropdownMenuItem(
                                     text = { Text(s.player_share_link, color = Color.White) },
                                     onClick = {
                                         showMirrorOptions = false
@@ -3273,6 +3457,193 @@ fun PlayerScreen(
                             fontSize = 16.sp
                         )
                         Icon(Icons.Default.ArrowForward, null, tint = Color.Black)
+                    }
+                }
+            }
+        }
+
+        // Pull-up sheet: episodes for series, personalized movie recommendations for films
+        if (showPlayerSheet) {
+            val sheetItem = activeItem
+            ModalBottomSheet(
+                onDismissRequest = { showPlayerSheet = false },
+                containerColor = DarkSurface,
+                contentColor = SoftWhite,
+                dragHandle = {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 10.dp, bottom = 6.dp)
+                            .width(42.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(SteelGrey.copy(alpha = 0.5f))
+                    )
+                }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 520.dp)
+                        .padding(horizontal = 16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text(
+                                text = if (sheetItem?.isMovie == true) s.recommended_for_you else s.details_episodes,
+                                color = SoftWhite,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 19.sp
+                            )
+                            sheetItem?.let {
+                                Text(it.name, color = SteelGrey, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (sheetItem?.isMovie != true && seasons.size > 1) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                seasons.forEach { season ->
+                                    val active = season.number == (selectedSeasonNumber ?: currentSeason ?: seasons.first().number)
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(99.dp))
+                                            .background(if (active) ForgeOrange else DarkSurfaceVariant)
+                                            .clickable { viewModel.selectSeason(season.number) }
+                                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = "S${season.number}",
+                                            color = if (active) Color.Black else SoftWhite,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (sheetItem?.isMovie == true) {
+                        if (playerRecommendations.isEmpty()) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().height(170.dp),
+                                contentAlignment = Alignment.Center
+                            ) { CircularProgressIndicator(color = ForgeOrange) }
+                        } else {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                contentPadding = PaddingValues(bottom = 24.dp)
+                            ) {
+                                items(playerRecommendations, key = { it.id }) { rec ->
+                                    Column(
+                                        modifier = Modifier
+                                            .width(116.dp)
+                                            .clickable {
+                                                showPlayerSheet = false
+                                                viewModel.playRecommendedMovie(rec)
+                                            },
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(116.dp)
+                                                .height(174.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(DarkSurfaceVariant)
+                                        ) {
+                                            AsyncImage(
+                                                model = rec.posterUrl,
+                                                contentDescription = rec.name,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                            rec.voteAverage?.let { rating ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(6.dp)
+                                                        .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(6.dp))
+                                                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text("★ ${String.format("%.1f", rating)}", color = ForgeGold, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                            }
+                                        }
+                                        Text(
+                                            rec.name,
+                                            color = SoftWhite,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        if (episodes.isEmpty()) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().height(140.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    if (appLang == "it") "Nessun episodio caricato" else "No episodes loaded",
+                                    color = SteelGrey
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(bottom = 24.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(episodes, key = { it.id }) { ep ->
+                                    val isCurrent = currentEpisode?.id == ep.id || currentEpisode?.number == ep.number
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (isCurrent) ForgeOrange.copy(alpha = 0.14f) else DarkSurfaceVariant)
+                                            .border(1.dp, if (isCurrent) ForgeOrange.copy(alpha = 0.5f) else SubtleBorder, RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                showPlayerSheet = false
+                                                sheetItem?.let { viewModel.playEpisode(it, selectedSeasonNumber ?: currentSeason ?: 1, ep) }
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isCurrent) ForgeOrange else DarkSurface),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                ep.number.toString(),
+                                                color = if (isCurrent) Color.Black else SoftWhite,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.sp
+                                            )
+                                        }
+                                        Text(
+                                            ep.name,
+                                            color = SoftWhite,
+                                            fontSize = 14.sp,
+                                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Icon(Icons.Default.PlayArrow, null, tint = if (isCurrent) ForgeOrange else SteelGrey)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

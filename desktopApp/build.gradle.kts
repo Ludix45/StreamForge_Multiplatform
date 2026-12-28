@@ -89,14 +89,14 @@ compose.desktop {
             "-DSENTRY_DSN=$sentryDsn",
             "-DTMDB_API_KEY=$tmdbApiKey",
             "-DUPDATE_CHANNEL=$updateChannel",
-            "-DAPP_VERSION=1.4.1"
+            "-DAPP_VERSION=1.4.2"
         )
 
         nativeDistributions {
             // Gradle builds the package format supported by the current host OS.
             targetFormats(TargetFormat.Msi, TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.Dmg)
             packageName = "StreamForge"
-            packageVersion = "1.4.1"
+            packageVersion = "1.4.2"
             vendor = "StreamForge"
             description = "Desktop companion for StreamForge playback sources"
             val packagingDir = project.file("packagingDir")

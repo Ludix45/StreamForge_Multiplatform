@@ -89,14 +89,14 @@ compose.desktop {
             "--add-opens=java.base/java.nio=ALL-UNNAMED",
             "-DSENTRY_DSN=$sentryDsn",
             "-DUPDATE_CHANNEL=$updateChannel",
-            "-DAPP_VERSION=1.4.4"
+            "-DAPP_VERSION=1.4.5"
         )
 
         nativeDistributions {
             // Gradle builds the package format supported by the current host OS.
             targetFormats(TargetFormat.Msi, TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.Dmg)
             packageName = "StreamForge"
-            packageVersion = "1.4.4"
+            packageVersion = "1.4.5"
             vendor = "StreamForge"
             description = "Desktop companion for StreamForge playback sources"
             appResourcesRootDir.set(project.file("vlc-assets"))
@@ -141,4 +141,3 @@ tasks.matching { it.name == "prepareAppResources" || it.name == "desktopProcessR
 tasks.matching { it.name.startsWith("vlc") }.configureEach {
     notCompatibleWithConfigurationCache("vlc-setup plugin accesses the project at execution time")
 }
-

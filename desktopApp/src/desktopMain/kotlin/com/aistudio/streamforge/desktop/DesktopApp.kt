@@ -73,6 +73,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
+import org.jetbrains.skia.Image as SkiaImage
 import java.awt.Desktop
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
@@ -411,6 +412,7 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
         val dsn = System.getProperty("SENTRY_DSN") ?: ""
         com.aistudio.streamforge.SentryManager.init(null, dsn)
         applyScraperSettings()
+        runCatching { DomainManager.refreshDomains() }
         loadHomeData()
         val update = runCatching { DesktopUpdater.checkForUpdate() }.getOrNull()
         if (update != null) availableUpdate = update
@@ -447,10 +449,13 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
         DesktopLibraryStore.addRecentSearch(trimmed)
         recentSearches = DesktopLibraryStore.recentSearches()
         applyScraperSettings()
-        results = runCatching { search(provider, trimmed) }.onFailure {
+        results = runCatching { Scraper.searchCinezo(trimmed) }.onFailure {
             searchError = "${strings.searchError}: ${it.message}"
             showToast("${strings.searchError}: ${it.message}")
         }.getOrDefault(emptyList())
+        if (results.isEmpty()) {
+            results = runCatching { search(provider, trimmed) }.getOrDefault(emptyList())
+        }
         status = strings.resultsCount(results.size)
         isSearching = false
         com.aistudio.streamforge.SentryManager.logSearch(trimmed, provider.label)
@@ -460,38 +465,22 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
     fun play(entry: LibraryEntry) = scope.launch {
         status = strings.resolvingStream
         applyScraperSettings()
-        val provider = Provider.from(entry.provider)
-        var playEntry = entry
-        // Public catalog items carry an IMDb slug: resolve the real provider match
-        // before extracting the stream so playback works from Home and player suggestions.
-        if (Scraper.isCatalogItem(entry.item) && provider != Provider.CINEZO) {
-            val match = runCatching { search(provider, entry.item.name) }
-                .getOrDefault(emptyList())
-                .firstOrNull { it.isMovie == entry.item.isMovie }
-            if (match != null) {
-                playEntry = entry.copy(
-                    item = match.copy(
-                        posterUrl = entry.item.posterUrl ?: match.posterUrl,
-                        backdropUrl = entry.item.backdropUrl ?: match.backdropUrl,
-                        overview = entry.item.overview ?: match.overview,
-                        voteAverage = entry.item.voteAverage ?: match.voteAverage
-                    )
-                )
-            }
-        }
         // Applica il punto di ripresa salvato (per episodio o film); i contenuti già finiti ripartono da zero.
-        playEntry = playEntry.copy(resumePositionMs = DesktopLibraryStore.normalizedResumePosition(playEntry))
-        val resolved = runCatching { resolve(playEntry) }.onFailure {
+        val playEntry = entry.copy(resumePositionMs = DesktopLibraryStore.normalizedResumePosition(entry))
+        val resolved = runCatching { resolveStreamForEntry(playEntry) }.onFailure {
             showToast("${strings.playbackUnavailable}: ${it.message}")
         }.getOrNull()
         if (resolved != null) {
+            val recordedEntry = if (Scraper.isCatalogItem(playEntry.item)) {
+                playEntry.copy(provider = Provider.STREAMING_COMMUNITY.label)
+            } else playEntry
             playbackUrl = resolved
-            currentEntry = playEntry
-            DesktopLibraryStore.saveProgress(playEntry)
+            currentEntry = recordedEntry
+            DesktopLibraryStore.saveProgress(recordedEntry)
             continued = DesktopLibraryStore.continueWatching()
-            com.aistudio.streamforge.SentryManager.logContentPlay(playEntry.item.name, playEntry.provider, playEntry.item.type)
-            if (playEntry.item.isMovie) {
-                playerRecommendations = personalizedRecommendations(playEntry.item, moviesOnly = true)
+            com.aistudio.streamforge.SentryManager.logContentPlay(recordedEntry.item.name, recordedEntry.provider, recordedEntry.item.type)
+            if (recordedEntry.item.isMovie) {
+                playerRecommendations = personalizedRecommendations(recordedEntry.item, moviesOnly = true)
                     .filter { it.isMovie }.take(18)
             } else {
                 playerRecommendations = emptyList()
@@ -514,28 +503,27 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
         navigateTo(DesktopPage.DETAILS)
 
         applyScraperSettings()
-        val enrichedItem = runCatching { Scraper.enrichWithTMDB(item) }.getOrDefault(item)
-        val resolvedItem = if (Scraper.isCatalogItem(enrichedItem) && provider != Provider.CINEZO) {
-            val match = runCatching { search(provider, enrichedItem.name) }.getOrDefault(emptyList())
-                .firstOrNull { it.isMovie == enrichedItem.isMovie }
-            match?.copy(
-                posterUrl = enrichedItem.posterUrl ?: match.posterUrl,
-                backdropUrl = enrichedItem.backdropUrl ?: match.backdropUrl,
-                overview = enrichedItem.overview ?: match.overview,
-                voteAverage = enrichedItem.voteAverage ?: match.voteAverage
-            ) ?: enrichedItem
-        } else enrichedItem
-        selectedItem = resolvedItem
-        if (!resolvedItem.isMovie) {
-            val loadedSeasons = runCatching { loadSeasons(provider, resolvedItem) }
-                .onFailure { detailsError = it.message }
-                .getOrDefault(emptyList())
+        val enrichedItem = runCatching { Scraper.enrichWithMetadata(item) }.getOrDefault(item)
+        selectedItem = enrichedItem
+        if (!enrichedItem.isMovie) {
+            // Catalog titles always get seasons/episodes from Cinemeta, so details never
+            // depend on a third-party provider domain being reachable.
+            val loadedSeasons: List<Season> = if (Scraper.isCatalogItem(enrichedItem)) {
+                runCatching { Scraper.getCinezoSeasons(enrichedItem) }
+                    .onFailure { detailsError = it.message }
+                    .getOrDefault(emptyList())
+            } else {
+                runCatching { loadSeasons(provider, enrichedItem) }
+                    .onFailure { detailsError = it.message }
+                    .getOrDefault(emptyList())
+            }
             seasons = loadedSeasons
             val targetSeason = preferredSeason?.let { num -> loadedSeasons.firstOrNull { it.number == num } }
                 ?: loadedSeasons.firstOrNull()
             selectedSeason = targetSeason
             episodes = targetSeason?.let { s ->
-                runCatching { loadEpisodes(provider, resolvedItem, s) }.getOrDefault(emptyList())
+                if (Scraper.isCatalogItem(enrichedItem)) s.episodes
+                else runCatching { loadEpisodes(provider, enrichedItem, s) }.getOrDefault(emptyList())
             }.orEmpty()
         }
         isLoadingDetails = false
@@ -817,7 +805,7 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                                     onCopy = { entry ->
                                         scope.launch {
                                             status = strings.resolvingStream
-                                            runCatching { resolve(entry) }.onSuccess {
+                                            runCatching { resolveStreamForEntry(entry) }.onSuccess {
                                                 copyToClipboard(it)
                                                 showToast(strings.linkCopied)
                                             }.onFailure {
@@ -831,7 +819,7 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                                             val builder = StringBuilder()
                                             episodes.forEach { ep ->
                                                 val entry = LibraryEntry(selectedItemProvider.label, item, season.number, ep)
-                                                val url = runCatching { resolve(entry) }.getOrNull()
+                                                val url = runCatching { resolveStreamForEntry(entry) }.getOrNull()
                                                 builder.append("[S${season.number}E${ep.number}] [${ep.name}]\n")
                                                 builder.append("${url ?: "N/A"}\n\n")
                                             }
@@ -2336,15 +2324,31 @@ private fun formatDuration(ms: Long): String {
 internal fun RemotePoster(url: String?, modifier: Modifier) {
     var image by remember(url) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(url) {
-        image = url?.takeIf { it.isNotBlank() && !it.endsWith("null") }?.let {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val request = Request.Builder().url(it).header("User-Agent", HttpClient.USER_AGENT).build()
-                    HttpClient.client.newCall(request).execute().use { response ->
-                        if (response.isSuccessful) response.body?.byteStream()?.use(ImageIO::read)?.toComposeImageBitmap() else null
-                    }
+        image = url?.takeIf { it.isNotBlank() && !it.endsWith("null") }?.let { sourceUrl ->
+            withContext(Dispatchers.IO) {
+                val candidates = buildList {
+                    add(sourceUrl)
+                    if (sourceUrl.contains("/poster/medium/")) add(sourceUrl.replace("/poster/medium/", "/poster/small/"))
+                    if (sourceUrl.contains("/background/large/")) add(sourceUrl.replace("/background/large/", "/background/medium/"))
                 }
-            }.getOrNull()
+                candidates.firstNotNullOfOrNull { candidate ->
+                    runCatching {
+                        val request = Request.Builder()
+                            .url(candidate)
+                            .header("User-Agent", HttpClient.USER_AGENT)
+                            .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                            .build()
+                        HttpClient.client.newCall(request).execute().use { response ->
+                            if (!response.isSuccessful) return@use null
+                            val bytes = response.body?.bytes() ?: return@use null
+                            // Cinemeta/StreamingCommunity posters are often WebP; Skia decodes
+                            // WebP/JPEG/PNG reliably, while ImageIO is kept as a JPEG/PNG fallback.
+                            runCatching { SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull()
+                                ?: runCatching { ImageIO.read(bytes.inputStream())?.toComposeImageBitmap() }.getOrNull()
+                        }
+                    }.getOrNull()
+                }
+            }
         }
     }
     Box(modifier.background(DesktopColors.SurfaceHighlight), contentAlignment = Alignment.Center) {
@@ -2382,6 +2386,52 @@ private suspend fun resolve(entry: LibraryEntry): String = when (Provider.from(e
     Provider.ANIME_WORLD -> Scraper.extractAnimeWorldUrl(entry.item, entry.episode?.id)
     Provider.EURO_STREAMING -> Scraper.extractEuroStreamingUrl(entry.item, entry.seasonNumber ?: 1, entry.episode?.number ?: 1)
     Provider.CINEZO -> Scraper.extractCinezoUrl(entry.item, entry.seasonNumber, entry.episode?.number)
+}
+
+/**
+ * Public catalog items use IMDb slugs. StreamingCommunity is resolved by title so
+ * movies and episodes have a real provider id/stream URL even when the user opens
+ * them straight from Home or Search.
+ */
+private suspend fun resolveStreamingCommunityEntry(entry: LibraryEntry): LibraryEntry? {
+    if (!Scraper.isCatalogItem(entry.item)) return null
+    suspend fun findMatch(): MediaItem? = runCatching { Scraper.searchStreamingCommunity(entry.item.name) }
+        .getOrDefault(emptyList())
+        .firstOrNull { it.isMovie == entry.item.isMovie }
+    var match = findMatch()
+    if (match == null) {
+        runCatching { DomainManager.refreshDomains() }
+        match = findMatch()
+    }
+    val resolvedMatch = match ?: return null
+    val resolvedItem = resolvedMatch.copy(
+        posterUrl = entry.item.posterUrl ?: resolvedMatch.posterUrl,
+        backdropUrl = entry.item.backdropUrl ?: resolvedMatch.backdropUrl,
+        overview = entry.item.overview ?: resolvedMatch.overview,
+        voteAverage = entry.item.voteAverage ?: resolvedMatch.voteAverage,
+        year = entry.item.year ?: resolvedMatch.year
+    )
+    var resolvedEpisode = entry.episode
+    if (!resolvedItem.isMovie && resolvedEpisode != null) {
+        val seasonNumber = entry.seasonNumber ?: 1
+        val scEpisodes = runCatching { Scraper.getStreamingCommunityEpisodes(resolvedItem, seasonNumber) }
+            .getOrDefault(emptyList())
+        val mapped = scEpisodes.firstOrNull { it.number == resolvedEpisode.number } ?: return null
+        resolvedEpisode = mapped
+    }
+    return entry.copy(
+        provider = Provider.STREAMING_COMMUNITY.label,
+        item = resolvedItem,
+        seasonNumber = if (resolvedItem.isMovie) null else (entry.seasonNumber ?: 1),
+        episode = resolvedEpisode
+    )
+}
+
+private suspend fun resolveStreamForEntry(entry: LibraryEntry): String {
+    if (!Scraper.isCatalogItem(entry.item)) return resolve(entry)
+    val resolvedEntry = resolveStreamingCommunityEntry(entry)
+        ?: throw Exception("Nessuna fonte disponibile per ${entry.item.name}. Riprova o aggiorna i domini nelle Impostazioni.")
+    return resolve(resolvedEntry)
 }
 
 private fun playbackHeadersFor(provider: Provider): Map<String, String> {

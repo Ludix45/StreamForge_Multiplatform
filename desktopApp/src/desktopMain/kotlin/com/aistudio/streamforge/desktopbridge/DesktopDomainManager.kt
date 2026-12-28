@@ -6,7 +6,7 @@ package com.example.data.network
  */
 object DomainManager {
     private val defaultDomains = mapOf(
-        "streamingcommunity" to "https://streamingcommunityz.pl/",
+        "streamingcommunity" to "https://streamingcommunityz.charity/",
         "animeunity" to "https://www.animeunity.so/",
         "animeworld" to "https://www.animeworld.ac/",
         "eurostreaming" to "https://eurostream.ing/",
@@ -15,7 +15,13 @@ object DomainManager {
     )
 
     private val preferences = java.util.prefs.Preferences.userRoot().node("com/aistudio/streamforge/domains")
-    @Volatile private var domains: Map<String, String> = loadCachedDomains() ?: defaultDomains
+    @Volatile private var domains: Map<String, String> =
+        (loadCachedDomains() ?: defaultDomains).toMutableMap().also { cached ->
+            // Never keep a dead legacy StreamingCommunity mirror cached forever.
+            if (cached["streamingcommunity"] == "https://streamingcommunityz.pl/") {
+                cached["streamingcommunity"] = defaultDomains.getValue("streamingcommunity")
+            }
+        }
 
     fun getUrl(site: String): String = domains[site]
         ?: error("Provider desktop sconosciuto: $site")

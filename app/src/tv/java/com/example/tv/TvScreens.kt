@@ -889,6 +889,7 @@ private fun TvPlayerScreen(viewModel: MainViewModel, onBack: () -> Unit) {
     var playerPosition by remember { mutableStateOf(0L) }
     var playerDuration by remember { mutableStateOf(0L) }
     var playerIsPlaying by remember { mutableStateOf(false) }
+    val shareLinkLabel = s.player_share_link
     var recsTimedOut by remember(activeItem?.id) { mutableStateOf(false) }
     LaunchedEffect(activeItem?.id) {
         recsTimedOut = false
@@ -1119,12 +1120,12 @@ private fun TvPlayerScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                         }
                     }
                     TvPillButton(if (isZoomed) "Fill" else "Fit", Icons.Default.ZoomOutMap, primary = isZoomed) { isZoomed = !isZoomed }
-                    TvPillButton(s.player_share_link, Icons.Default.ContentCopy, primary = false) {
+                    TvPillButton(shareLinkLabel, Icons.Default.ContentCopy, primary = false) {
                         streamUrl?.let { url ->
                             runCatching {
                                 val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
                                 clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("StreamForge", url))
-                                android.widget.Toast.makeText(context, s.player_share_link, android.widget.Toast.LENGTH_SHORT).show()
+                                android.widget.Toast.makeText(context, shareLinkLabel, android.widget.Toast.LENGTH_SHORT).show()
                             }
                         }
                     }

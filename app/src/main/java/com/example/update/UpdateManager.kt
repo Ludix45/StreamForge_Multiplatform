@@ -61,7 +61,9 @@ object AppUpdater {
             if (!isChannelRelease) continue
 
             val asset = findAsset(rel.optJSONArray("assets"), kind) ?: continue
-            val version = extractVersion(tag).ifBlank { extractVersion(asset.optString("name")) }
+            // Nelle release stabili unificate il tag (es. 1.4.6) è la versione dell'app
+            // principale, mentre TV può avere una versione propria nel nome asset.
+            val version = extractVersion(asset.optString("name")).ifBlank { extractVersion(tag) }
             if (version.isBlank()) continue
 
             val candidate = UpdateInfo(

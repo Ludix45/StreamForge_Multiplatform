@@ -1,4 +1,5 @@
 name: Update README Release Links
+
 on:
   release:
     types: [published]
@@ -15,21 +16,35 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.repository.default_branch }}
 
-      - name: Get Latest Assets
+      - name: Get Latest Stable Release Assets
         id: assets
         run: |
-          # Recupera i link degli asset dalle release più recenti (incluse le pre-release)
-          RELEASE_JSON=$(curl -s -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" https://api.github.com/repos/${{ github.repository }}/releases)
+          set -euo pipefail
+          RELEASE_JSON=$(curl -s -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
+            "https://api.github.com/repos/${{ github.repository }}/releases?per_page=100")
+
+          # Selezione la release stabile più recente (non pre-release, non draft,
+          # tag unificato senza prefisso di piattaforma) pubblicata da main.
+          STABLE_JSON=$(echo "$RELEASE_JSON" | jq -c '
+            [.[]
+              | select(.draft == false and .prerelease == false)
+              | select((.tag_name | test("^(android|tv|desktop|webos)-v")) | not)
+              | select((.target_commitish // "main") == "main" or .target_commitish == "")
+            ]
+            | sort_by(.published_at // .created_at)
+            | reverse
+          ')
 
           pick() {
             local filter="$1"
             local value
-            value=$(echo "$RELEASE_JSON" | jq -r "[.[].assets[] | select($filter)][0].browser_download_url // empty" | head -n 1)
+            value=$(echo "$STABLE_JSON" | jq -r "[.[].assets[] | select($filter)][0].browser_download_url // empty" | head -n 1)
             if [ -z "$value" ] || [ "$value" == "null" ]; then value="#"; fi
             echo "$value"
           }
 
           MSI_URL=$(pick '.name | endswith(".msi")')
+          DMG_URL=$(pick '.name | endswith(".dmg")')
           APK_URL=$(pick '.name | startswith("StreamForge-Android-") and endswith(".apk")')
           TV_APK_URL=$(pick '.name | startswith("StreamForge-TV-") and endswith(".apk")')
           DEB_URL=$(pick '.name | endswith(".deb")')
@@ -37,35 +52,47 @@ jobs:
           ARCH_URL=$(pick '.name | endswith(".pkg.tar.zst")')
           WEBOS_URL=$(pick '.name | endswith(".ipk")')
 
+          DESKTOP_VERSION=$(echo "$STABLE_JSON" | jq -r '
+            [.[].assets[] | select(.name | test("^StreamForge-Desktop-[0-9]+(\\.[0-9]+)+\\.(deb|rpm|msi|dmg)$")) | .name][0] // empty
+          ' | sed -nE 's/^StreamForge-Desktop-([0-9]+(\.[0-9]+)+)\..*/\1/p')
+          if [ -z "$DESKTOP_VERSION" ]; then
+            DESKTOP_VERSION=$(echo "$STABLE_JSON" | jq -r '.[0].tag_name // "1.4.6"')
+          fi
+
           {
             echo "MSI_URL=$MSI_URL"
+            echo "DMG_URL=$DMG_URL"
             echo "APK_URL=$APK_URL"
             echo "TV_APK_URL=$TV_APK_URL"
             echo "DEB_URL=$DEB_URL"
             echo "RPM_URL=$RPM_URL"
             echo "ARCH_URL=$ARCH_URL"
             echo "WEBOS_URL=$WEBOS_URL"
+            echo "DESKTOP_VERSION=$DESKTOP_VERSION"
           } >> "$GITHUB_OUTPUT"
 
       - name: Update README.md
         run: |
+          set -euo pipefail
           sed -i '/START_RELEASE_MSI/,/END_RELEASE_MSI/ s|\]([^)]*)$|](${{ steps.assets.outputs.MSI_URL }})|' README.md
+          sed -i '/START_RELEASE_DMG/,/END_RELEASE_DMG/ s|\]([^)]*)$|](${{ steps.assets.outputs.DMG_URL }})|' README.md
           sed -i '/START_RELEASE_APK/,/END_RELEASE_APK/ s|\]([^)]*)$|](${{ steps.assets.outputs.APK_URL }})|' README.md
           sed -i '/START_RELEASE_TV_APK/,/END_RELEASE_TV_APK/ s|\]([^)]*)$|](${{ steps.assets.outputs.TV_APK_URL }})|' README.md
           sed -i '/START_RELEASE_DEB/,/END_RELEASE_DEB/ s|\]([^)]*)$|](${{ steps.assets.outputs.DEB_URL }})|' README.md
           sed -i '/START_RELEASE_RPM/,/END_RELEASE_RPM/ s|\]([^)]*)$|](${{ steps.assets.outputs.RPM_URL }})|' README.md
           sed -i '/START_RELEASE_ARCH/,/END_RELEASE_ARCH/ s|\]([^)]*)$|](${{ steps.assets.outputs.ARCH_URL }})|' README.md
           sed -i '/START_RELEASE_WEBOS/,/END_RELEASE_WEBOS/ s|\]([^)]*)$|](${{ steps.assets.outputs.WEBOS_URL }})|' README.md
+          sed -i '/START_LINUX_QUICK_INSTALL/,/END_LINUX_QUICK_INSTALL/ s/StreamForge-Desktop-[0-9.]*/StreamForge-Desktop-${{ steps.assets.outputs.DESKTOP_VERSION }}/g' README.md
 
       - name: Commit and Push
         run: |
+          set -euo pipefail
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
           git add README.md
           if git diff --cached --quiet; then
             echo "Nessuna modifica necessaria."
           else
-            git commit -m "docs: update latest release links in README"
-            # Forza il push sul branch predefinito per evitare problemi di detached HEAD
+            git commit -m "docs: update latest stable release links in README"
             git push origin HEAD:${{ github.event.repository.default_branch }}
           fi

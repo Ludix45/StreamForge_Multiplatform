@@ -57,56 +57,70 @@ object Scraper {
        STREAMINGCOMMUNITY SCRAPER
        ========================================================================================== */
 
+    private data class ScVersionCacheEntry(val at: Long, val version: String)
+    private val scVersionCache = java.util.concurrent.ConcurrentHashMap<String, ScVersionCacheEntry>()
+
     private fun getScInertiaVersion(baseUrl: String, lang: String): String {
+        val key = "$baseUrl|$lang"
+        val now = System.currentTimeMillis()
+        scVersionCache[key]?.takeIf { now - it.at < 10 * 60_000L }?.let { return it.version }
         val html = HttpClient.get("$baseUrl$lang")
         val doc = Jsoup.parse(html)
         val appDiv = doc.select("div#app").first()
             ?: throw Exception("StreamingCommunity app div#app wrapper not found")
         val dataPage = appDiv.attr("data-page")
         val obj = JSONObject(dataPage)
-        return obj.getString("version")
+        val version = obj.getString("version")
+        if (scVersionCache.size > 50) scVersionCache.clear()
+        scVersionCache[key] = ScVersionCacheEntry(now, version)
+        return version
     }
 
-    suspend fun searchStreamingCommunity(query: String): List<MediaItem> = withContext(Dispatchers.IO) {
-        val list = mutableListOf<MediaItem>()
-        try {
+    suspend fun searchStreamingCommunity(query: String, enrich: Boolean = true): List<MediaItem> = withContext(Dispatchers.IO) {
+        val list = try {
             val baseUrl = DomainManager.getUrl("streamingcommunity")
             val languages = listOf("it", "en")
-
-            for (lang in languages) {
-                try {
-                    val version = getScInertiaVersion(baseUrl, lang)
-                    val encodedQuery = URLEncoder.encode(query, "UTF-8")
-                    val searchUrl = "$baseUrl$lang/search?q=$encodedQuery"
-
-                    val json = HttpClient.get(
-                        searchUrl,
-                        mapOf(
-                            "X-Inertia" to "true",
-                            "X-Inertia-Version" to version,
-                            "Referer" to "$baseUrl$lang/"
-                        )
-                    )
-
-                    val obj = JSONObject(json)
-                    val props = obj.optJSONObject("props") ?: continue
-                    val titles = props.optJSONArray("titles") ?: continue
-
-                    for (i in 0 until titles.length()) {
-                        val titleObj = titles.getJSONObject(i)
+            coroutineScope {
+                languages.map { lang ->
+                    async {
+                        val langItems = mutableListOf<MediaItem>()
                         try {
-                            val item = parseScTitle(titleObj, lang, baseUrl)
-                            list.add(item)
+                            val version = getScInertiaVersion(baseUrl, lang)
+                            val encodedQuery = URLEncoder.encode(query, "UTF-8")
+                            val searchUrl = "$baseUrl$lang/search?q=$encodedQuery"
+
+                            val json = HttpClient.get(
+                                searchUrl,
+                                mapOf(
+                                    "X-Inertia" to "true",
+                                    "X-Inertia-Version" to version,
+                                    "Referer" to "$baseUrl$lang/"
+                                )
+                            )
+
+                            val obj = JSONObject(json)
+                            val props = obj.optJSONObject("props")
+                            val titles = props?.optJSONArray("titles")
+                            if (titles != null) {
+                                for (i in 0 until titles.length()) {
+                                    val titleObj = titles.getJSONObject(i)
+                                    try {
+                                        langItems.add(parseScTitle(titleObj, lang, baseUrl))
+                                    } catch (e: Exception) {
+                                        Log.e(TAG, "Error parsing SC search title", e)
+                                    }
+                                }
+                            }
                         } catch (e: Exception) {
-                            Log.e(TAG, "Error parsing SC search title", e)
+                            Log.e(TAG, "Error searching SC in language: $lang", e)
                         }
+                        langItems
                     }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error searching SC in language: $lang", e)
-                }
+                }.awaitAll().flatten()
             }
         } catch (e: Exception) {
             Log.e(TAG, "Critical StreamingCommunity search failure", e)
+            emptyList()
         }
 
         // Deduplicate by media ID (prefer Italian results)
@@ -115,7 +129,7 @@ object Scraper {
         }
 
         val ranked = scoreAndRank(deduplicated, query)
-        enrichList(ranked.take(20))
+        if (enrich) enrichList(ranked.take(20)) else ranked.take(20)
     }
 
     private fun parseScTitle(obj: JSONObject, lang: String, baseUrl: String): MediaItem {

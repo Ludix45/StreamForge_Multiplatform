@@ -30,7 +30,7 @@ data class DesktopUpdateInfo(
 object DesktopUpdater {
     private const val REPO = "Ludix45/StreamForge_Multiplatform"
     private const val RELEASES_URL = "https://api.github.com/repos/$REPO/releases?per_page=50"
-    const val CURRENT_VERSION = "1.4.1"
+    const val CURRENT_VERSION = "1.4.6"
 
     val currentVersion: String get() = System.getProperty("APP_VERSION")?.takeIf { it.isNotBlank() } ?: CURRENT_VERSION
 
@@ -65,7 +65,9 @@ object DesktopUpdater {
             if (!isChannelRelease) continue
 
             val asset = findAsset(rel.optJSONArray("assets"), wantedExt) ?: continue
-            val version = extractVersion(tag).ifBlank { extractVersion(asset.optString("name")) }
+            // Nelle release stabili unificate il tag (es. 1.4.6) è la versione dell'app
+            // principale, mentre TV/webOS possono avere una versione propria nel nome asset.
+            val version = extractVersion(asset.optString("name")).ifBlank { extractVersion(tag) }
             if (version.isBlank()) continue
 
             val candidate = DesktopUpdateInfo(

@@ -80,23 +80,30 @@ compose.desktop {
         val sentryDsn = project.findProperty("SENTRY_DSN") ?: System.getenv("SENTRY_DSN") ?: ""
         val updateChannel = System.getenv("UPDATE_CHANNEL") ?: project.findProperty("UPDATE_CHANNEL")?.toString() ?: "stable"
         
-        // Some Windows GPU/driver combinations render corrupt Skiko frames (white/black tiles).
-        // Software Skia is slower but provides a stable, deterministic desktop UI.
-        jvmArgs += listOf(
+        // Some Windows GPU/driver combinations render corrupt Skiko frames (white/black tiles),
+        // so only Windows falls back to software Skia. On Linux/macOS hardware rendering keeps
+        // animations and navigation fluid and dramatically lowers CPU usage.
+        val isWindowsHost = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
+        val renderArgs = if (isWindowsHost) listOf(
             "-Dskiko.renderApi=SOFTWARE",
             "-Dsun.java2d.d3d=false",
-            "-Dsun.java2d.opengl=false",
+            "-Dsun.java2d.opengl=false"
+        ) else emptyList()
+        jvmArgs += renderArgs + listOf(
             "--add-opens=java.base/java.nio=ALL-UNNAMED",
             "-DSENTRY_DSN=$sentryDsn",
             "-DUPDATE_CHANNEL=$updateChannel",
-            "-DAPP_VERSION=1.4.5"
+            "-DAPP_VERSION=1.4.6"
         )
 
         nativeDistributions {
             // Gradle builds the package format supported by the current host OS.
             targetFormats(TargetFormat.Msi, TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.Dmg)
             packageName = "StreamForge"
-            packageVersion = "1.4.5"
+            packageVersion = "1.4.6"
+            // vlcj's native buffer helper uses sun.misc.Unsafe; the minimal Compose runtime
+            // omits this module by default, which prevented video frames from reaching Compose.
+            modules("jdk.unsupported")
             vendor = "StreamForge"
             description = "Desktop companion for StreamForge playback sources"
             appResourcesRootDir.set(project.file("vlc-assets"))

@@ -4,6 +4,7 @@ import com.example.data.model.Episode
 import com.example.data.model.MediaItem
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.prefs.Preferences
 
 /** A serialisable library entry, stored locally and independently from Android Room. */
@@ -46,6 +47,44 @@ object DesktopLibraryStore {
     private const val ONBOARDING_DONE = "onboarding_completed"
     private const val EPISODE_PROGRESS = "episode_progress"
 
+    /**
+     * Java Preferences rifiuta valori oltre 8192 caratteri lanciando
+     * IllegalArgumentException con l'intero valore nel messaggio: la cronologia
+     * superava il limite e bloccava il salvataggio/avvio della riproduzione.
+     * Le liste grandi vivono quindi su file JSON in ~/.streamforge/desktop, con
+     * migrazione automatica dai vecchi valori salvati nelle Preferences.
+     */
+    private val dataDir: File by lazy {
+        File(System.getProperty("user.home"), ".streamforge/desktop").apply { mkdirs() }
+    }
+
+    private fun fileFor(key: String) = File(dataDir, "$key.json")
+
+    private fun readRaw(key: String): String? {
+        val file = fileFor(key)
+        if (file.isFile) {
+            return runCatching { file.readText() }.getOrNull()?.takeIf { it.isNotBlank() }
+        }
+        val legacy = runCatching { preferences.get(key, null) }.getOrNull()
+        if (!legacy.isNullOrBlank()) {
+            if (writeRaw(key, legacy)) runCatching { preferences.remove(key) }
+            return legacy
+        }
+        return null
+    }
+
+    private fun writeRaw(key: String, value: String): Boolean = runCatching {
+        dataDir.mkdirs()
+        val file = fileFor(key)
+        val tmp = File(dataDir, "$key.tmp")
+        tmp.writeText(value)
+        if (!tmp.renameTo(file)) {
+            tmp.copyTo(file, overwrite = true)
+            tmp.delete()
+        }
+        true
+    }.getOrDefault(false)
+
     fun favorites(): List<LibraryEntry> = read(FAVORITES)
     fun continueWatching(): List<LibraryEntry> = read(CONTINUE)
     fun history(): List<LibraryEntry> = read(HISTORY)
@@ -60,34 +99,50 @@ object DesktopLibraryStore {
     }
 
     fun saveProgress(entry: LibraryEntry) {
-        // Save per-episode progress when playing a series episode.
-        val episode = entry.episode
-        val season = entry.seasonNumber
-        if (episode != null && season != null) {
-            val existing = episodeProgress(entry.provider, entry.item.id, season, episode.id)
-            // Non azzerare subito un episodio già completato quando lo si riapre da zero.
-            if (existing == null || entry.durationMs > 0L || entry.resumePositionMs > 0L) {
-                putEpisodeProgress(entry.provider, entry.item.id, season, episode.id, entry.resumePositionMs, entry.durationMs)
+        runCatching {
+            // Save per-episode progress when playing a series episode.
+            val episode = entry.episode
+            val season = entry.seasonNumber
+            if (episode != null && season != null) {
+                val existing = episodeProgress(entry.provider, entry.item.id, season, episode.id)
+                // Non azzerare subito un episodio già completato quando lo si riapre da zero.
+                if (existing == null || entry.durationMs > 0L || entry.resumePositionMs > 0L) {
+                    putEpisodeProgress(entry.provider, entry.item.id, season, episode.id, entry.resumePositionMs, entry.durationMs)
+                }
             }
+
+            // Save to continue watching (last per item)
+            val items = continueWatching()
+                .filterNot { it.provider == entry.provider && it.item.id == entry.item.id }
+                .toMutableList()
+            items.add(0, entry)
+            write(CONTINUE, items.take(40))
+
+            // Save to history: aggiorna l'entry esistente per titolo/episodio invece
+            // di aggiungere un duplicato a ogni tick di avanzamento.
+            val historyItems = history()
+                .filterNot { entryIdentity(it) == entryIdentity(entry) }
+                .toMutableList()
+            historyItems.add(0, entry)
+            write(HISTORY, historyItems.take(120))
         }
-
-        // Save to continue watching (last per item)
-        val items = continueWatching()
-            .filterNot { it.provider == entry.provider && it.item.id == entry.item.id }
-            .toMutableList()
-        items.add(0, entry)
-        write(CONTINUE, items.take(40))
-
-        // Save to history (running log)
-        val historyItems = history().toMutableList()
-        historyItems.add(0, entry)
-        write(HISTORY, historyItems.take(120))
     }
+
+    private fun entryIdentity(entry: LibraryEntry): String = listOf(
+        entry.provider,
+        entry.item.id.toString(),
+        entry.seasonNumber?.toString() ?: "-",
+        entry.episode?.id?.toString() ?: "-"
+    ).joinToString("|")
+
+    private fun episodeProgressRoot(): JSONObject = runCatching {
+        JSONObject(readRaw(EPISODE_PROGRESS) ?: "{}")
+    }.getOrDefault(JSONObject())
 
     fun episodeProgress(provider: String, mediaId: Long, seasonNumber: Int?, episodeId: Long?): EpisodeProgressInfo? {
         if (seasonNumber == null || episodeId == null) return null
         return runCatching {
-            val root = JSONObject(preferences.get(EPISODE_PROGRESS, "{}"))
+            val root = episodeProgressRoot()
             val key = episodeKey(provider, mediaId, seasonNumber, episodeId)
             if (!root.has(key)) return null
             val obj = root.getJSONObject(key)
@@ -98,7 +153,7 @@ object DesktopLibraryStore {
     fun episodeProgressForSeason(provider: String, mediaId: Long, seasonNumber: Int?): Map<Long, EpisodeProgressInfo> {
         if (seasonNumber == null) return emptyMap()
         return runCatching {
-            val root = JSONObject(preferences.get(EPISODE_PROGRESS, "{}"))
+            val root = episodeProgressRoot()
             val prefix = "$provider|$mediaId|$seasonNumber|"
             val result = mutableMapOf<Long, EpisodeProgressInfo>()
             root.keys().forEach { key ->
@@ -144,13 +199,13 @@ object DesktopLibraryStore {
 
     private fun putEpisodeProgress(provider: String, mediaId: Long, seasonNumber: Int, episodeId: Long, positionMs: Long, durationMs: Long) {
         runCatching {
-            val root = JSONObject(preferences.get(EPISODE_PROGRESS, "{}"))
+            val root = episodeProgressRoot()
             root.put(episodeKey(provider, mediaId, seasonNumber, episodeId), JSONObject().apply {
                 put("position", positionMs)
                 put("duration", durationMs)
                 put("timestamp", System.currentTimeMillis())
             })
-            preferences.put(EPISODE_PROGRESS, root.toString())
+            writeRaw(EPISODE_PROGRESS, root.toString())
         }
     }
 
@@ -207,14 +262,16 @@ object DesktopLibraryStore {
     }
 
     private fun read(key: String): List<LibraryEntry> = runCatching {
-        val array = JSONArray(preferences.get(key, "[]"))
+        val array = JSONArray(readRaw(key) ?: "[]")
         List(array.length()) { index -> decode(array.getJSONObject(index)) }
     }.getOrDefault(emptyList())
 
     private fun write(key: String, entries: List<LibraryEntry>) {
-        val array = JSONArray()
-        entries.forEach { array.put(encode(it)) }
-        preferences.put(key, array.toString())
+        runCatching {
+            val array = JSONArray()
+            entries.forEach { array.put(encode(it)) }
+            writeRaw(key, array.toString())
+        }
     }
 
     private fun encode(entry: LibraryEntry) = JSONObject().apply {

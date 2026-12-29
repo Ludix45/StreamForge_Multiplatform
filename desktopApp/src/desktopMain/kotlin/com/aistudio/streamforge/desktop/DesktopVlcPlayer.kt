@@ -79,7 +79,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -109,14 +109,16 @@ import uk.co.caprica.vlcj.player.embedded.videosurface.callback.BufferFormat
 import uk.co.caprica.vlcj.player.embedded.videosurface.callback.BufferFormatCallbackAdapter
 import uk.co.caprica.vlcj.player.embedded.videosurface.callback.RenderCallback
 import uk.co.caprica.vlcj.player.embedded.videosurface.callback.format.RV32BufferFormat
-import java.awt.image.BufferedImage
+import com.sun.jna.Pointer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.Data
+import org.jetbrains.skia.Pixmap
 import java.io.File
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -182,19 +184,31 @@ fun DesktopVlcPlayer(
         onDispose { controller.release() }
     }
 
-    LaunchedEffect(controller, url, headers, resumeAtMillis) {
-        controller.openPlayer(url, headers, resumeAtMillis)
-    }
+    var videoFrame by remember { mutableStateOf<VideoBitmap?>(null) }
+    var frameTick by remember { mutableStateOf(0L) }
 
-    var frame by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(controller, url, headers, resumeAtMillis) {
+        videoFrame = null
+        frameTick = 0L
+        withContext(Dispatchers.IO) {
+            controller.openPlayer(url, headers, resumeAtMillis)
+        }
+    }
     LaunchedEffect(controller) {
         var lastSeq = -1L
         while (isActive) {
             withFrameNanos { }
-            val vf = controller.frameRef.get()
-            if (vf != null && vf.seq != lastSeq) {
-                lastSeq = vf.seq
-                frame = runCatching { frameToBitmap(vf) }.getOrNull()
+            val seq = controller.loadLatestFrame(lastSeq) { bytes, w, h, len ->
+                var target = videoFrame
+                if (target == null || target.width != w || target.height != h) {
+                    target = VideoBitmap().also { it.ensure(w, h) }
+                    videoFrame = target
+                }
+                target.write(bytes, len)
+            }
+            if (seq != null) {
+                lastSeq = seq
+                frameTick = seq
             }
         }
     }
@@ -320,8 +334,11 @@ fun DesktopVlcPlayer(
                     interactionTick++
                 }
         ) {
-            val bitmap = frame
-            if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
+            // Reading frameTick inside the draw scope invalidates the canvas whenever a new
+            // video frame has been copied into the reused Skia bitmap.
+            val tick = frameTick
+            val bitmap = videoFrame?.imageBitmap
+            if (tick > 0L && bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
                 val iw = bitmap.width.toFloat()
                 val ih = bitmap.height.toFloat()
                 val scale = if (isZoomed) maxOf(size.width / iw, size.height / ih) else minOf(size.width / iw, size.height / ih)
@@ -338,7 +355,7 @@ fun DesktopVlcPlayer(
             }
         }
 
-        if (ui.isBuffering && !ui.isEnded && frame == null && ui.error == null) {
+        if (ui.isBuffering && !ui.isEnded && videoFrame == null && ui.error == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = DesktopColors.Accent)
             }
@@ -913,12 +930,68 @@ private fun formatPlayerTime(ms: Long): String {
     else String.format(Locale.US, "%02d:%02d", m, s)
 }
 
-private data class VideoFrame(val width: Int, val height: Int, val pixels: IntArray, val seq: Long)
+/**
+ * Skia bitmap reused for the whole playback session. LibVLC renders BGRA frames into a
+ * single reusable byte buffer on its thread; the UI copies them straight into this
+ * bitmap's native memory (no per-frame array/bitmap allocations) and invalidates the canvas.
+ */
+private class VideoBitmap {
+    var width = 0
+        private set
+    var height = 0
+        private set
+    var imageBitmap: ImageBitmap? = null
+        private set
+    private var bitmap: Bitmap? = null
+    private var pixmap: Pixmap? = null
+    private var data: Data? = null
+    private var pixelPtr: Pointer? = null
 
-private fun frameToBitmap(frame: VideoFrame): ImageBitmap {
-    val image = BufferedImage(frame.width, frame.height, BufferedImage.TYPE_INT_RGB)
-    image.setRGB(0, 0, frame.width, frame.height, frame.pixels, 0, frame.width)
-    return image.toComposeImageBitmap()
+    fun ensure(w: Int, h: Int) {
+        if (width == w && height == h && bitmap != null) return
+        release()
+        val b = Bitmap()
+        val allocated = runCatching { b.allocN32Pixels(w, h, true) }.getOrDefault(false)
+        if (!allocated) {
+            runCatching { b.close() }
+            return
+        }
+        val pm: Pixmap? = runCatching { b.peekPixels() }.getOrNull()
+        val d: Data? = pm?.let { runCatching { it.buffer }.getOrNull() }
+        val address = d?.let { runCatching { it.writableData() }.getOrDefault(0L) } ?: 0L
+        if (pm == null || d == null || address == 0L) {
+            runCatching { d?.close() }
+            runCatching { pm?.close() }
+            runCatching { b.close() }
+            return
+        }
+        bitmap = b
+        pixmap = pm
+        data = d
+        pixelPtr = Pointer(address)
+        width = w
+        height = h
+        imageBitmap = runCatching { b.asComposeImageBitmap() }.getOrNull()
+    }
+
+    fun write(bytes: ByteArray, len: Int) {
+        val ptr = pixelPtr ?: return
+        ptr.write(0, bytes, 0, minOf(len, bytes.size))
+        bitmap?.notifyPixelsChanged()
+    }
+
+    private fun release() {
+        imageBitmap = null
+        pixelPtr = null
+        runCatching { data?.close() }
+        runCatching { pixmap?.close() }
+        runCatching { bitmap?.close() }
+        data = null
+        pixmap = null
+        bitmap = null
+        width = 0
+        height = 0
+    }
 }
 
 private class DesktopVlcController {
@@ -937,9 +1010,13 @@ private class DesktopVlcController {
     @Volatile var currentAudioTrack = -1
     @Volatile var currentSubTrack = -1
     @Volatile var errorMessage: String? = null
-    val frameRef = AtomicReference<VideoFrame?>(null)
+    private val frameLock = Any()
+    private var frameBytes = ByteArray(0)
+    private var frameWidth = 0
+    private var frameHeight = 0
+    private var frameSeq = 0L
+    private var frameReady = false
 
-    private val frameSeq = AtomicLong(0L)
     private val released = AtomicBoolean(false)
     private var factory: MediaPlayerFactory? = null
     private var player: EmbeddedMediaPlayer? = null
@@ -951,6 +1028,39 @@ private class DesktopVlcController {
     private var lastTrackPoll = 0L
     private var prefsApplied = false
     private var lastResumeCheckError = false
+    private var autoRetryCount = 0
+    private var retryAtMs = 0L
+
+    private companion object {
+        const val MAX_AUTO_RETRIES = 1
+        const val PLAYBACK_ERROR = "Impossibile riprodurre questo flusso. Verifica la connessione o riprova."
+        private val factoryLock = Any()
+
+        @Volatile
+        private var sharedFactory: MediaPlayerFactory? = null
+
+        /** LibVLC startup is expensive: keep one factory alive for every player session. */
+        fun ensureFactory(): MediaPlayerFactory {
+            sharedFactory?.let { return it }
+            synchronized(factoryLock) {
+                sharedFactory?.let { return it }
+                val args = listOf(
+                    "--no-video-title-show",
+                    "--quiet",
+                    "--no-osd",
+                    "--network-caching=1200",
+                    "--http-reconnect",
+                    "--no-snapshot-preview",
+                    // The callback/vmem surface needs software frames (RV32); hardware VAAPI/VDPAU
+                    // surfaces cannot be converted reliably and cause black video or long stalls.
+                    "--avcodec-hw=none"
+                )
+                val created = MediaPlayerFactory(*args.toTypedArray())
+                sharedFactory = created
+                return created
+            }
+        }
+    }
 
     private fun ensurePlayer(): String? {
         if (player != null) return null
@@ -959,24 +1069,7 @@ private class DesktopVlcController {
             if (resourcesDir != null) {
                 System.setProperty("jna.library.path", resourcesDir.absolutePath)
             }
-            val args = mutableListOf(
-                "--no-video-title-show",
-                "--quiet",
-                "--no-osd",
-                "--network-caching=2000",
-                "--http-reconnect",
-                "--no-snapshot-preview"
-            )
-            if (resourcesDir != null) {
-                val plugins = listOf(
-                    File(resourcesDir, "vlc/plugins"),
-                    File(resourcesDir, "plugins"),
-                    File(resourcesDir, "linux/vlc/plugins"),
-                    File(resourcesDir, "windows/vlc/plugins")
-                ).firstOrNull(File::isDirectory)
-                if (plugins != null) args.add("--plugin-path=${plugins.absolutePath}")
-            }
-            val mpFactory = MediaPlayerFactory(*args.toTypedArray())
+            val mpFactory = ensureFactory()
             val mp = mpFactory.mediaPlayers().newEmbeddedMediaPlayer()
             val formatCallback = object : BufferFormatCallbackAdapter() {
                 override fun getBufferFormat(width: Int, height: Int): BufferFormat = RV32BufferFormat(width, height)
@@ -991,23 +1084,32 @@ private class DesktopVlcController {
                     width: Int,
                     height: Int
                 ) {
+                    if (released.get()) return
                     try {
                         val buffer = buffers.firstOrNull() ?: return
-                        val count = width * height
-                        if (width <= 0 || height <= 0 || buffer.capacity() < count * 4) return
-                        val dup = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
-                        val ints = IntArray(count)
-                        dup.asIntBuffer().get(ints)
-                        for (i in ints.indices) ints[i] = ints[i] and 0x00FFFFFF
-                        frameRef.set(VideoFrame(width, height, ints, frameSeq.incrementAndGet()))
-                    } catch (_: Exception) {
+                        if (width <= 0 || height <= 0) return
+                        val len = width * height * 4
+                        if (buffer.capacity() < len) return
+                        synchronized(frameLock) {
+                            if (frameBytes.size != len) frameBytes = ByteArray(len)
+                            val dup = buffer.duplicate()
+                            dup.clear()
+                            dup.position(0)
+                            dup.get(frameBytes, 0, len)
+                            frameWidth = width
+                            frameHeight = height
+                            frameSeq++
+                            frameReady = true
+                        }
+                    } catch (_: Throwable) {
                     }
                 }
             }
             mp.videoSurface().set(mpFactory.videoSurfaces().newVideoSurface(formatCallback, renderCallback, true))
             mp.events().addMediaPlayerEventListener(object : MediaPlayerEventAdapter() {
                 override fun error(mediaPlayer: MediaPlayer) {
-                    errorMessage = "Impossibile riprodurre questo flusso. Verifica la connessione o riprova."
+                    if (released.get()) return
+                    errorMessage = PLAYBACK_ERROR
                     isBuffering = false
                     isPlaying = false
                 }
@@ -1072,7 +1174,11 @@ private class DesktopVlcController {
             errorMessage = "Nessun flusso disponibile."
             return
         }
-        frameRef.set(null)
+        synchronized(frameLock) {
+            frameReady = false
+            frameWidth = 0
+            frameHeight = 0
+        }
         currentUrl = url
         currentHeaders = headers
         resumePendingMs = resumeAtMillis.coerceAtLeast(0L)
@@ -1089,6 +1195,8 @@ private class DesktopVlcController {
         currentSubTrack = -1
         lastTrackPoll = 0L
         prefsApplied = false
+        autoRetryCount = 0
+        retryAtMs = 0L
         val initError = ensurePlayer()
         if (initError != null) {
             errorMessage = initError
@@ -1096,13 +1204,22 @@ private class DesktopVlcController {
             onError?.invoke(initError)
             return
         }
+        startMedia()
+    }
+
+    private fun startMedia() {
         val mp = player ?: return
         val options = buildList {
-            headers["User-Agent"]?.let { add(":http-user-agent=$it") }
-            headers["Referer"]?.let { add(":http-referrer=$it") }
+            currentHeaders["User-Agent"]?.let { add(":http-user-agent=$it") }
+            currentHeaders["Referer"]?.let { add(":http-referrer=$it") }
             add(":http-reconnect=true")
         }
-        mp.media().play(url, *options.toTypedArray())
+        runCatching { mp.media().play(currentUrl, *options.toTypedArray()) }
+            .onFailure {
+                errorMessage = PLAYBACK_ERROR
+                isBuffering = false
+                isPlaying = false
+            }
     }
 
     fun reload() {
@@ -1110,7 +1227,7 @@ private class DesktopVlcController {
         val url = currentUrl
         val headers = currentHeaders
         val resume = positionMs.takeIf { it > 0L } ?: resumePendingMs
-        player?.controls()?.stop()
+        runCatching { player?.controls()?.stop() }
         openPlayer(url, headers, resume)
     }
 
@@ -1129,6 +1246,24 @@ private class DesktopVlcController {
         volume = runCatching { mp.audio().volume() }.getOrDefault(volume).coerceIn(0, 100)
         val endedNow = state == State.ENDED || (durationMs > 0L && positionMs >= durationMs - 700L && !isPlaying)
         if (endedNow) isEnded = true
+        // Un errore transitorio (es. CDN che rifiuta la prima richiesta) viene ritentato
+        // una volta in automatico prima di mostrare la schermata di errore.
+        if (errorMessage != null && !isEnded && currentUrl.isNotBlank()) {
+            val nowMs = System.currentTimeMillis()
+            if (autoRetryCount < MAX_AUTO_RETRIES) {
+                if (retryAtMs == 0L) {
+                    retryAtMs = nowMs + 900L
+                } else if (nowMs >= retryAtMs) {
+                    autoRetryCount++
+                    retryAtMs = 0L
+                    errorMessage = null
+                    isBuffering = true
+                    positionMs.takeIf { it > 0L }?.let { resumePendingMs = it }
+                    runCatching { mp.controls().stop() }
+                    startMedia()
+                }
+            }
+        }
         if (resumePendingMs > 0L && durationMs > 0L && status.isSeekable) {
             runCatching { mp.controls().setTime(resumePendingMs) }
             resumePendingMs = 0L
@@ -1230,14 +1365,42 @@ private class DesktopVlcController {
         }
     }
 
+    /** Copies the newest frame into [sink] while holding the frame lock; returns its sequence. */
+    fun loadLatestFrame(lastSeq: Long, sink: (bytes: ByteArray, width: Int, height: Int, len: Int) -> Unit): Long? =
+        synchronized(frameLock) {
+            if (!frameReady || frameSeq == lastSeq || frameWidth <= 0 || frameHeight <= 0) {
+                null
+            } else {
+                val len = frameWidth * frameHeight * 4
+                if (frameBytes.size < len) {
+                    null
+                } else {
+                    sink(frameBytes, frameWidth, frameHeight, len)
+                    frameSeq
+                }
+            }
+        }
+
     fun release() {
         if (!released.compareAndSet(false, true)) return
         saveNow()
-        runCatching { player?.controls()?.stop() }
-        runCatching { player?.release() }
-        runCatching { factory?.release() }
+        synchronized(frameLock) {
+            frameReady = false
+            frameWidth = 0
+            frameHeight = 0
+        }
+        val mp = player
         player = null
         factory = null
-        frameRef.set(null)
+        if (mp != null) {
+            // LibVLC teardown can take a few hundred ms: never block the Compose UI thread.
+            Thread({
+                runCatching { mp.controls().stop() }
+                runCatching { mp.release() }
+            }, "streamforge-vlc-release").apply {
+                isDaemon = true
+                start()
+            }
+        }
     }
 }

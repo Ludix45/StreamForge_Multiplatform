@@ -26,8 +26,10 @@
   }
 
   /**
-   * Controlla gli aggiornamenti dalla branch corrispondente (canale Test:
-   * pre-release con tag "webos-v*").
+   * Controlla gli aggiornamenti: release stabili unificate (tag senza prefisso,
+   * es. 1.4.6) e, per il canale di test, pre-release con tag "webos-v*".
+   * La versione webOS viene letta dal nome dell'asset quando presente, perché
+   * la release unificata può avere una versione diversa dalla versione webOS.
    */
   function check() {
     return fetch(RELEASES_URL, {
@@ -39,11 +41,16 @@
     }).then(function (releases) {
       var best = null;
       (releases || []).forEach(function (rel) {
+        if (rel.draft) return;
         var tag = rel.tag_name || "";
-        if (tag.indexOf("webos-v") !== 0) return;
+        var isPlatformTag = /^(android|tv|desktop|webos)-v/.test(tag);
+        var isChannelRelease = rel.prerelease
+          ? tag.indexOf("webos-v") === 0
+          : !isPlatformTag;
+        if (!isChannelRelease) return;
         var asset = (rel.assets || []).find(function (a) { return /\.ipk$/i.test(a.name || ""); });
         if (!asset) return;
-        var version = extractVersion(tag) || extractVersion(asset.name);
+        var version = extractVersion(asset.name) || extractVersion(tag);
         if (!version || !isNewer(version, CURRENT_VERSION)) return;
         if (!best || isNewer(version, best.version)) {
           best = {

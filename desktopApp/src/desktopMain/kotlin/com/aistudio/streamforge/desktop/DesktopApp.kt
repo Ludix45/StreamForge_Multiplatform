@@ -67,13 +67,19 @@ import com.example.data.model.Season
 import com.example.data.network.DomainManager
 import com.example.data.network.HttpClient
 import com.example.data.network.Scraper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.jetbrains.skia.Image as SkiaImage
+import java.io.File
 import java.awt.Desktop
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
@@ -349,8 +355,10 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
     }
 
     fun showToast(msg: String) {
-        toastMessage = msg
-        status = msg
+        // Evita che messaggi eccezionali enormi (es. valori troppo lunghi) travolgano l'interfaccia.
+        val safe = if (msg.length > 240) msg.take(240) + "…" else msg
+        toastMessage = safe
+        status = safe
     }
 
     // Auto-dismiss transient toast
@@ -382,21 +390,35 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
         }.getOrDefault(emptyList())
     }
 
+    var homeRecommendationsDirty by remember { mutableStateOf(false) }
+    fun refreshHomeRecommendations() {
+        if (!homeRecommendationsDirty) return
+        homeRecommendationsDirty = false
+        scope.launch {
+            val recs = runCatching { personalizedRecommendations() }.getOrDefault(emptyList())
+            recommended = recs.take(24)
+        }
+    }
+
     fun loadHomeData() = scope.launch {
         isHomeLoading = true
         homeError = null
         applyScraperSettings()
+        // Le recommendations sono costose (ricerca + metadati per ogni seed): non devono
+        // ritardare la visualizzazione della Home, quindi vengono caricate in parallelo.
+        scope.launch {
+            val recs = runCatching { personalizedRecommendations() }.getOrDefault(emptyList())
+            recommended = recs.take(24)
+        }
         runCatching {
             val moviesDef = async { runCatching { Scraper.getTrending(true) }.getOrDefault(emptyList()) }
             val seriesDef = async { runCatching { Scraper.getTrending(false) }.getOrDefault(emptyList()) }
             val actionDef = async { runCatching { Scraper.getMoviesByGenre(28) }.getOrDefault(emptyList()) }
             val comedyDef = async { runCatching { Scraper.getMoviesByGenre(35) }.getOrDefault(emptyList()) }
-            val recsDef = async { personalizedRecommendations() }
             homeMovies = moviesDef.await()
             homeSeries = seriesDef.await()
             homeAction = actionDef.await()
             homeComedy = comedyDef.await()
-            recommended = recsDef.await().take(24)
 
             if (homeMovies.isEmpty() && homeSeries.isEmpty() && homeAction.isEmpty() && homeComedy.isEmpty()) {
                 homeError = strings.homeLoadError
@@ -407,13 +429,16 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
         isHomeLoading = false
     }
 
-    // Initialize Sentry and scraper settings once; update check runs in background.
+    // Initialize Sentry and scraper settings once; update/domain refresh run in background
+    // without blocking the first visible frame or Home loading.
     LaunchedEffect(Unit) {
         val dsn = System.getProperty("SENTRY_DSN") ?: ""
         com.aistudio.streamforge.SentryManager.init(null, dsn)
         applyScraperSettings()
-        runCatching { DomainManager.refreshDomains() }
         loadHomeData()
+        scope.launch(Dispatchers.IO) {
+            runCatching { DomainManager.refreshDomains() }
+        }
         val update = runCatching { DesktopUpdater.checkForUpdate() }.getOrNull()
         if (update != null) availableUpdate = update
     }
@@ -429,6 +454,7 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
         if (page != newPage) {
             previousPage = page
             page = newPage
+            if (newPage == DesktopPage.HOME) refreshHomeRecommendations()
         }
     }
 
@@ -476,17 +502,21 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
             } else playEntry
             playbackUrl = resolved
             currentEntry = recordedEntry
-            DesktopLibraryStore.saveProgress(recordedEntry)
+            runCatching { DesktopLibraryStore.saveProgress(recordedEntry) }
             continued = DesktopLibraryStore.continueWatching()
             com.aistudio.streamforge.SentryManager.logContentPlay(recordedEntry.item.name, recordedEntry.provider, recordedEntry.item.type)
-            if (recordedEntry.item.isMovie) {
-                playerRecommendations = personalizedRecommendations(recordedEntry.item, moviesOnly = true)
-                    .filter { it.isMovie }.take(18)
-            } else {
-                playerRecommendations = emptyList()
-            }
-            recommended = personalizedRecommendations()
+            playerRecommendations = emptyList()
+            // Il player parte subito: i consigli vengono caricati in background.
             navigateTo(DesktopPage.PLAYER)
+            homeRecommendationsDirty = true
+            if (recordedEntry.item.isMovie) {
+                scope.launch {
+                    val recs = runCatching {
+                        personalizedRecommendations(recordedEntry.item, moviesOnly = true)
+                    }.getOrDefault(emptyList()).filter { it.isMovie }.take(18)
+                    if (currentEntry?.item?.id == recordedEntry.item.id) playerRecommendations = recs
+                }
+            }
         }
     }
 
@@ -2320,36 +2350,128 @@ private fun formatDuration(ms: Long): String {
     return if (hours > 0) "${hours}h ${minutes}m" else "${minutes}m"
 }
 
-@Composable
-internal fun RemotePoster(url: String?, modifier: Modifier) {
-    var image by remember(url) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(url) {
-        image = url?.takeIf { it.isNotBlank() && !it.endsWith("null") }?.let { sourceUrl ->
-            withContext(Dispatchers.IO) {
-                val candidates = buildList {
-                    add(sourceUrl)
-                    if (sourceUrl.contains("/poster/medium/")) add(sourceUrl.replace("/poster/medium/", "/poster/small/"))
-                    if (sourceUrl.contains("/background/large/")) add(sourceUrl.replace("/background/large/", "/background/medium/"))
-                }
-                candidates.firstNotNullOfOrNull { candidate ->
-                    runCatching {
-                        val request = Request.Builder()
-                            .url(candidate)
-                            .header("User-Agent", HttpClient.USER_AGENT)
-                            .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
-                            .build()
-                        HttpClient.client.newCall(request).execute().use { response ->
-                            if (!response.isSuccessful) return@use null
-                            val bytes = response.body?.bytes() ?: return@use null
-                            // Cinemeta/StreamingCommunity posters are often WebP; Skia decodes
-                            // WebP/JPEG/PNG reliably, while ImageIO is kept as a JPEG/PNG fallback.
-                            runCatching { SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull()
-                                ?: runCatching { ImageIO.read(bytes.inputStream())?.toComposeImageBitmap() }.getOrNull()
-                        }
-                    }.getOrNull()
-                }
+/**
+ * Poster cache: bounded memory LRU + on-disk raw cache and deduplicated loads with a small
+ * concurrency limit. Navigating between pages no longer re-downloads and re-decodes every
+ * poster, which was the main cause of RAM spikes and sluggish page changes.
+ */
+private object DesktopPosterCache {
+    private const val MAX_MEMORY_BYTES = 80L * 1024L * 1024L
+    private const val MAX_DISK_FILES = 400
+    private const val FETCH_CONCURRENCY = 6
+
+    private val lock = Any()
+    private val cache = LinkedHashMap<String, ImageBitmap>(32, 0.75f, true)
+    private var memoryBytes = 0L
+    private val inFlight = HashMap<String, Deferred<ImageBitmap?>>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val permits = Semaphore(FETCH_CONCURRENCY)
+    private val diskDir by lazy {
+        File(System.getProperty("user.home"), ".streamforge/desktop/posters").apply { mkdirs() }
+    }
+
+    private fun weight(image: ImageBitmap): Long = image.width.toLong() * image.height.toLong() * 4L
+
+    fun cached(url: String): ImageBitmap? = synchronized(lock) { cache[url] }
+
+    private fun put(url: String, image: ImageBitmap) {
+        synchronized(lock) {
+            cache.remove(url)?.let { memoryBytes -= weight(it) }
+            cache[url] = image
+            memoryBytes += weight(image)
+            val iterator = cache.entries.iterator()
+            while (memoryBytes > MAX_MEMORY_BYTES && iterator.hasNext()) {
+                val entry = iterator.next()
+                if (entry.key == url) continue
+                memoryBytes -= weight(entry.value)
+                iterator.remove()
             }
         }
+    }
+
+    private fun diskFile(url: String): File {
+        val digest = java.security.MessageDigest.getInstance("SHA-1").digest(url.toByteArray())
+        val name = digest.joinToString("") { "%02x".format(it) }
+        return File(diskDir, "$name.img")
+    }
+
+    private fun decode(bytes: ByteArray): ImageBitmap? =
+        runCatching { SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull()
+            ?: runCatching { ImageIO.read(bytes.inputStream())?.toComposeImageBitmap() }.getOrNull()
+
+    private fun pruneDiskIfNeeded() {
+        runCatching {
+            val files = diskDir.listFiles() ?: return@runCatching
+            if (files.size <= MAX_DISK_FILES) return@runCatching
+            files.sortedBy { it.lastModified() }.take(files.size - MAX_DISK_FILES + 100).forEach { it.delete() }
+        }
+    }
+
+    private fun fetch(sourceUrl: String): ImageBitmap? {
+        val candidates = buildList {
+            add(sourceUrl)
+            if (sourceUrl.contains("/poster/medium/")) add(sourceUrl.replace("/poster/medium/", "/poster/small/"))
+            if (sourceUrl.contains("/background/large/")) add(sourceUrl.replace("/background/large/", "/background/medium/"))
+        }
+        for (candidate in candidates) {
+            val file = runCatching { diskFile(candidate) }.getOrNull()
+            if (file != null && file.isFile) {
+                val cached = runCatching { file.readBytes() }.getOrNull()?.let(::decode)
+                if (cached != null) return cached
+            }
+            val bytes = runCatching {
+                val request = Request.Builder()
+                    .url(candidate)
+                    .header("User-Agent", HttpClient.USER_AGENT)
+                    .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                    .build()
+                HttpClient.client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@use null
+                    response.body?.bytes()
+                }
+            }.getOrNull() ?: continue
+            val decoded = decode(bytes) ?: continue
+            if (file != null) {
+                runCatching {
+                    file.writeBytes(bytes)
+                    pruneDiskIfNeeded()
+                }
+            }
+            return decoded
+        }
+        return null
+    }
+
+    suspend fun load(url: String): ImageBitmap? {
+        cached(url)?.let { return it }
+        val deferred = synchronized(lock) {
+            inFlight[url] ?: scope.async {
+                try {
+                    permits.withPermit { fetch(url) }?.also { put(url, it) }
+                } catch (_: Throwable) {
+                    null
+                } finally {
+                    synchronized(lock) { inFlight.remove(url) }
+                }
+            }.also { inFlight[url] = it }
+        }
+        return runCatching { deferred.await() }.getOrNull()
+    }
+}
+
+@Composable
+internal fun RemotePoster(url: String?, modifier: Modifier) {
+    val validUrl = url?.takeIf { it.isNotBlank() && !it.endsWith("null") }
+    var image by remember(validUrl) {
+        mutableStateOf(validUrl?.let { DesktopPosterCache.cached(it) })
+    }
+    LaunchedEffect(validUrl) {
+        if (validUrl == null) {
+            image = null
+            return@LaunchedEffect
+        }
+        if (image != null) return@LaunchedEffect
+        image = DesktopPosterCache.load(validUrl)
     }
     Box(modifier.background(DesktopColors.SurfaceHighlight), contentAlignment = Alignment.Center) {
         image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
@@ -2393,14 +2515,30 @@ private suspend fun resolve(entry: LibraryEntry): String = when (Provider.from(e
  * movies and episodes have a real provider id/stream URL even when the user opens
  * them straight from Home or Search.
  */
+private val resolvedStreamingCommunityCache = java.util.concurrent.ConcurrentHashMap<String, LibraryEntry>()
+
 private suspend fun resolveStreamingCommunityEntry(entry: LibraryEntry): LibraryEntry? {
     if (!Scraper.isCatalogItem(entry.item)) return null
-    suspend fun findMatch(): MediaItem? = runCatching { Scraper.searchStreamingCommunity(entry.item.name) }
-        .getOrDefault(emptyList())
-        .firstOrNull { it.isMovie == entry.item.isMovie }
+    val cacheKey = listOf(
+        entry.item.id,
+        entry.item.name,
+        entry.item.isMovie,
+        entry.item.providerLanguage,
+        entry.seasonNumber ?: 1,
+        entry.episode?.number ?: -1
+    ).joinToString("|")
+    resolvedStreamingCommunityCache[cacheKey]?.let { cached ->
+        return cached.copy(
+            resumePositionMs = entry.resumePositionMs,
+            durationMs = entry.durationMs
+        )
+    }
+    suspend fun findMatch(): MediaItem? = runCatching {
+        Scraper.searchStreamingCommunity(entry.item.name, enrich = false)
+    }.getOrDefault(emptyList()).firstOrNull { it.isMovie == entry.item.isMovie }
     var match = findMatch()
     if (match == null) {
-        runCatching { DomainManager.refreshDomains() }
+        runCatching { withContext(Dispatchers.IO) { DomainManager.refreshDomains() } }
         match = findMatch()
     }
     val resolvedMatch = match ?: return null
@@ -2419,12 +2557,15 @@ private suspend fun resolveStreamingCommunityEntry(entry: LibraryEntry): Library
         val mapped = scEpisodes.firstOrNull { it.number == resolvedEpisode.number } ?: return null
         resolvedEpisode = mapped
     }
-    return entry.copy(
+    val resolved = entry.copy(
         provider = Provider.STREAMING_COMMUNITY.label,
         item = resolvedItem,
         seasonNumber = if (resolvedItem.isMovie) null else (entry.seasonNumber ?: 1),
         episode = resolvedEpisode
     )
+    if (resolvedStreamingCommunityCache.size > 200) resolvedStreamingCommunityCache.clear()
+    resolvedStreamingCommunityCache[cacheKey] = resolved
+    return resolved
 }
 
 private suspend fun resolveStreamForEntry(entry: LibraryEntry): String {
@@ -2442,7 +2583,12 @@ private fun playbackHeadersFor(provider: Provider): Map<String, String> {
         Provider.EURO_STREAMING -> "eurostreaming"
         Provider.CINEZO -> "cinezo"
     }
-    val referer = runCatching { DomainManager.getUrl(domainKey) }.getOrNull()
+    // I flussi StreamingCommunity girano su vixcloud: il CDN richiede Referer
+    // https://vixcloud.co/ (come l'app Android), non il dominio del catalogo.
+    val referer = when (provider) {
+        Provider.STREAMING_COMMUNITY -> "https://vixcloud.co/"
+        else -> runCatching { DomainManager.getUrl(domainKey) }.getOrNull()
+    }
     return buildMap {
         put("User-Agent", HttpClient.USER_AGENT)
         referer?.let { put("Referer", it) }

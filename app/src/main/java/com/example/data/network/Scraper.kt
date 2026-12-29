@@ -29,29 +29,37 @@ object Scraper {
 
     // Helper to score and rank items by match relevance for search quality (Feature 3)
     private fun scoreAndRank(items: List<MediaItem>, query: String): List<MediaItem> {
-        val q = query.lowercase().trim()
+        val q = normalizeSearchText(query)
         if (q.isEmpty()) return items
+        val queryWords = q.split(' ').filter { it.length > 1 }
         return items.map { item ->
-            val nameClean = item.name.lowercase().trim()
+            val nameClean = normalizeSearchText(item.name)
+            val titleWords = nameClean.split(' ').toSet()
+            val matchedWords = queryWords.count { word -> titleWords.any { it == word || it.startsWith(word) } }
             var score = 0
             if (nameClean == q) {
-                score += 1000
+                score += 10_000
             } else if (nameClean.startsWith(q)) {
-                score += 500
+                score += 5_000
             } else if (nameClean.contains(q)) {
-                score += 200
+                score += 2_000
             }
-            // Count number of words matching
-            val queryWords = q.split(Regex("\\s+")).filter { it.length > 2 }
-            if (queryWords.isNotEmpty()) {
-                val matches = queryWords.count { nameClean.contains(it) }
-                score += matches * 50
-            }
+            score += matchedWords * 300
+            // Penalize titles that only match part of a multiword query. A title matching
+            // every query term will always rank above one that only shares a single word.
+            if (queryWords.isNotEmpty() && matchedWords < queryWords.size) score -= (queryWords.size - matchedWords) * 1_000
+            score -= (titleWords.size - matchedWords).coerceAtLeast(0) * 8
             Pair(item, score)
         }
             .sortedByDescending { it.second }
             .map { it.first }
     }
+
+    private fun normalizeSearchText(value: String): String = value
+        .lowercase()
+        .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+        .trim()
+        .replace(Regex("\\s+"), " ")
 
     /* ==========================================================================================
        STREAMINGCOMMUNITY SCRAPER
@@ -1000,7 +1008,14 @@ object Scraper {
         val series = async {
             cinemetaFetch("/catalog/series/top/search=$encoded.json")?.let { parseCinemetaCatalog(it, false) }.orEmpty()
         }
-        scoreAndRank((movies.await() + series.await()).distinctBy { it.slug }, query)
+        val queryWords = normalizeSearchText(query).split(' ').filter { it.length > 1 }
+        (movies.await() + series.await())
+            .distinctBy { it.slug }
+            .filter { item ->
+                val titleWords = normalizeSearchText(item.name).split(' ').toSet()
+                queryWords.all { word -> titleWords.any { it == word || it.startsWith(word) } }
+            }
+            .let { scoreAndRank(it, query) }
     }
 
     suspend fun searchCinezo(query: String): List<MediaItem> = searchCinemeta(query)

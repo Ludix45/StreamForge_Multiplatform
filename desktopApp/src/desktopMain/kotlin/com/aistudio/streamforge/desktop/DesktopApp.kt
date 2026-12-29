@@ -716,7 +716,10 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                         selectedSeason = seasons.firstOrNull { it.number == number }
                         selectedSeason?.let { season ->
                             scope.launch {
-                                episodes = runCatching { loadEpisodes(Provider.from(currentEntry?.provider ?: Provider.STREAMING_COMMUNITY.label), selectedItem ?: currentEntry!!.item, season) }.getOrDefault(emptyList())
+                                val item = selectedItem ?: currentEntry?.item ?: return@launch
+                                episodes = if (Scraper.isCatalogItem(item)) season.episodes else runCatching {
+                                    loadEpisodes(Provider.from(currentEntry?.provider ?: Provider.STREAMING_COMMUNITY.label), item, season)
+                                }.getOrDefault(emptyList())
                             }
                         }
                     },
@@ -816,7 +819,7 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                                     onSeason = { season ->
                                         scope.launch {
                                             selectedSeason = season
-                                            episodes = runCatching {
+                                            episodes = if (Scraper.isCatalogItem(item)) season.episodes else runCatching {
                                                 loadEpisodes(selectedItemProvider, item, season)
                                             }.getOrDefault(emptyList())
                                             status = "${episodes.size} ${strings.episodes.lowercase()}"

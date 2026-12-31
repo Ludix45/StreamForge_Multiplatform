@@ -58,7 +58,7 @@ StreamForge leverages advanced scraping technology and a robust playback engine 
 <!-- END_RELEASE_WEBOS -->
 
 <!-- START_LINUX_QUICK_INSTALL -->
-**Linux quick install:** `sudo apt install ./StreamForge-Desktop-1.4.7.deb` (Debian/Ubuntu), `sudo dnf install ./StreamForge-Desktop-1.4.7.rpm` (Fedora/RHEL/openSUSE), `sudo pacman -U StreamForge-Desktop-1.4.7.pkg.tar.zst` (Arch/Manjaro).
+**Linux quick install:** `sudo apt install ./StreamForge-Desktop-1.4.7deb` (Debian/Ubuntu), `sudo dnf install ./StreamForge-Desktop-1.4.7rpm` (Fedora/RHEL/openSUSE), `sudo pacman -U StreamForge-Desktop-1.4.7pkg.tar.zst` (Arch/Manjaro).
 <!-- END_LINUX_QUICK_INSTALL -->
 
 *All downloads are also available on the [Releases](https://github.com/Ludix45/StreamForge_Multiplatform/releases) page.*

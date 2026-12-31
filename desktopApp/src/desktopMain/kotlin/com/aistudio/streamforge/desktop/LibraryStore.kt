@@ -219,6 +219,65 @@ object DesktopLibraryStore {
         continueWatching().filterNot { it.provider == entry.provider && it.item.id == entry.item.id }
     )
 
+    /** Aggiunge i preferiti sincronizzati dall'account solo se non già presenti in locale. */
+    fun addFavoritesIfMissing(entries: List<LibraryEntry>) {
+        runCatching {
+            val current = favorites().toMutableList()
+            var changed = false
+            entries.forEach { entry ->
+                if (current.none { it.provider == entry.provider && it.item.id == entry.item.id }) {
+                    current.add(entry.copy(seasonNumber = null, episode = null))
+                    changed = true
+                }
+            }
+            if (changed) write(FAVORITES, current)
+        }
+    }
+
+    /**
+     * Unisce i progressi remoti senza sovrascrivere quelli già presenti in locale:
+     * un titolo/episodio nuovo viene importato, uno già iniziato resta com'è.
+     */
+    fun mergeServerProgress(entries: List<LibraryEntry>) {
+        runCatching {
+            val cont = continueWatching().toMutableList()
+            val hist = history().toMutableList()
+            var contChanged = false
+            var histChanged = false
+            entries.forEach { entry ->
+                val episode = entry.episode
+                val season = entry.seasonNumber
+                if (episode != null && season != null) {
+                    val existing = episodeProgress(entry.provider, entry.item.id, season, episode.id)
+                    if (existing == null || existing.positionMs <= 0L) {
+                        putEpisodeProgress(entry.provider, entry.item.id, season, episode.id, entry.resumePositionMs, entry.durationMs)
+                    }
+                    if (cont.none { it.provider == entry.provider && it.item.id == entry.item.id }) {
+                        cont.add(0, entry)
+                        contChanged = true
+                    }
+                    if (hist.none { entryIdentity(it) == entryIdentity(entry) }) {
+                        hist.add(0, entry)
+                        histChanged = true
+                    }
+                } else {
+                    val existing = cont.firstOrNull { it.provider == entry.provider && it.item.id == entry.item.id && it.episode == null }
+                    if (existing == null || existing.resumePositionMs <= 0L) {
+                        cont.removeAll { it.provider == entry.provider && it.item.id == entry.item.id && it.episode == null }
+                        cont.add(0, entry)
+                        contChanged = true
+                    }
+                    if (hist.none { entryIdentity(it) == entryIdentity(entry) }) {
+                        hist.add(0, entry)
+                        histChanged = true
+                    }
+                }
+            }
+            if (contChanged) write(CONTINUE, cont.take(40))
+            if (histChanged) write(HISTORY, hist.take(120))
+        }
+    }
+
     // Settings matching Android MainViewModel
     fun appLanguage(): String = preferences.get(APP_LANGUAGE, "it")
     fun setAppLanguage(lang: String) = preferences.put(APP_LANGUAGE, lang)

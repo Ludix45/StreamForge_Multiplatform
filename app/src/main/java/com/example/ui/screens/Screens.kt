@@ -3,6 +3,10 @@
 package com.example.ui.screens
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.util.Log
@@ -72,6 +76,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.account.androidAccountTextsFor
 import com.example.data.database.ContinueWatchingItem
 import com.example.data.database.FavoriteItem
 import com.example.data.model.Episode
@@ -447,6 +452,8 @@ fun SettingsScreen(viewModel: MainViewModel) {
             color = Color.White
         )
 
+        AccountSettingsCard(viewModel = viewModel)
+
         // Impostazioni Lingua
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(text = strings.language, fontSize = 18.sp, color = ForgeOrange)
@@ -605,6 +612,129 @@ fun SettingsScreen(viewModel: MainViewModel) {
                 Icon(Icons.Default.Delete, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text(text = strings.settings_reset_history)
+            }
+        }
+    }
+}
+
+@Composable
+fun AccountSettingsCard(viewModel: MainViewModel) {
+    val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
+    val session by viewModel.accountSession.collectAsStateWithLifecycle()
+    val restoring by viewModel.accountRestoring.collectAsStateWithLifecycle()
+    val busy by viewModel.accountBusy.collectAsStateWithLifecycle()
+    val challenge by viewModel.accountChallenge.collectAsStateWithLifecycle()
+    val error by viewModel.accountError.collectAsStateWithLifecycle()
+    val texts = remember(appLanguage) { androidAccountTextsFor(appLanguage) }
+    val context = LocalContext.current
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = DarkSurfaceVariant,
+        border = BorderStroke(1.dp, SubtleBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(text = texts.sectionTitle, color = ForgeOrange, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(text = texts.sectionDesc, color = BodyWhite, fontSize = 14.sp)
+
+            when {
+                restoring -> {
+                    Text(text = texts.connecting, color = SteelGrey, fontSize = 13.sp)
+                }
+                session == null -> {
+                    Text(text = texts.offlineNote, color = SteelGrey, fontSize = 13.sp)
+                    if (challenge != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = DarkSurface,
+                            border = BorderStroke(1.dp, SubtleBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(text = texts.waitingTitle, color = SoftWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                Text(text = texts.waitingDesc, color = BodyWhite, fontSize = 13.sp)
+                                Text(
+                                    text = challenge!!.userCode,
+                                    color = ForgeOrange,
+                                    fontSize = 28.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(text = challenge!!.verificationUri, color = SteelGrey, fontSize = 12.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(challenge!!.verificationUriComplete)))
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = ForgeOrange, contentColor = Color.Black)
+                                    ) { Text(texts.openBrowser) }
+                                    OutlinedButton(
+                                        onClick = {
+                                            runCatching {
+                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                cm.setPrimaryClip(ClipData.newPlainText("StreamForge code", challenge!!.userCode))
+                                            }
+                                        }
+                                    ) { Text(texts.copyCode) }
+                                }
+                                TextButton(onClick = { viewModel.cancelAccountLogin() }) {
+                                    Text(texts.cancel, color = SteelGrey)
+                                }
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = { viewModel.startAccountLogin() },
+                            enabled = !busy,
+                            colors = ButtonDefaults.buttonColors(containerColor = ForgeOrange, contentColor = Color.Black)
+                        ) {
+                            if (busy) {
+                                CircularProgressIndicator(color = Color.Black, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(if (busy) texts.connecting else texts.loginButton)
+                        }
+                    }
+                }
+                else -> {
+                    val current = session!!
+                    Text(
+                        text = "${texts.signedInAs} ${current.profile.displayName} (@${current.profile.username})",
+                        color = SoftWhite,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (current.profile.email.isNotBlank()) {
+                        Text(text = current.profile.email, color = SteelGrey, fontSize = 13.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { viewModel.syncAccount() },
+                            enabled = !busy,
+                            colors = ButtonDefaults.buttonColors(containerColor = ForgeOrange, contentColor = Color.Black)
+                        ) {
+                            if (busy) {
+                                CircularProgressIndicator(color = Color.Black, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(if (busy) texts.syncing else texts.syncButton)
+                        }
+                        OutlinedButton(onClick = { viewModel.logoutAccount() }, enabled = !busy) {
+                            Text(texts.logout, color = SoftWhite)
+                        }
+                    }
+                }
+            }
+            if (error != null) {
+                Text(text = error!!, color = Color(0xFFEF4444), fontSize = 13.sp)
             }
         }
     }

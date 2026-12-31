@@ -1,0 +1,105 @@
+package com.example.account
+
+data class AndroidAccountTexts(
+    val sectionTitle: String,
+    val sectionDesc: String,
+    val offlineNote: String,
+    val loginButton: String,
+    val connecting: String,
+    val waitingTitle: String,
+    val waitingDesc: String,
+    val openBrowser: String,
+    val copyCode: String,
+    val cancel: String,
+    val signedInAs: String,
+    val syncButton: String,
+    val syncing: String,
+    val logout: String,
+    val loginSuccess: String,
+    val syncSuccess: String,
+    val syncError: String,
+    val codeCopied: String
+)
+
+fun androidAccountTextsFor(code: String): AndroidAccountTexts = when (code) {
+    "en" -> AndroidAccountTexts(
+        sectionTitle = "StreamForge Account (optional)",
+        sectionDesc = "Link this app to your web account to keep favorites and progress in sync. The app works fully without an account, saving everything locally.",
+        offlineNote = "No account connected: all data stays on this device and nothing is sent to the website.",
+        loginButton = "Connect account",
+        connecting = "Starting sign-in…",
+        waitingTitle = "Authorize this device",
+        waitingDesc = "Open the verification page in your browser (sign in if needed) and enter this code:",
+        openBrowser = "Open verification page",
+        copyCode = "Copy code",
+        cancel = "Cancel",
+        signedInAs = "Connected as",
+        syncButton = "Sync now",
+        syncing = "Syncing…",
+        logout = "Disconnect",
+        loginSuccess = "Account connected.",
+        syncSuccess = "Library synchronized.",
+        syncError = "Sync failed. Your local data is safe.",
+        codeCopied = "Code copied."
+    )
+    "es" -> AndroidAccountTexts(
+        sectionTitle = "Cuenta StreamForge (opcional)",
+        sectionDesc = "Conecta esta app a tu cuenta web para sincronizar favoritos y progreso. La app funciona sin cuenta y guarda todo localmente.",
+        offlineNote = "Sin cuenta conectada: todos los datos permanecen en este dispositivo y no se envían al sitio.",
+        loginButton = "Conectar cuenta",
+        connecting = "Iniciando acceso…",
+        waitingTitle = "Autoriza este dispositivo",
+        waitingDesc = "Abre la página de verificación en el navegador e introduce este código:",
+        openBrowser = "Abrir página de verificación",
+        copyCode = "Copiar código",
+        cancel = "Cancelar",
+        signedInAs = "Conectado como",
+        syncButton = "Sincronizar ahora",
+        syncing = "Sincronizando…",
+        logout = "Desconectar",
+        loginSuccess = "Cuenta conectada.",
+        syncSuccess = "Biblioteca sincronizada.",
+        syncError = "Error de sincronización. Tus datos locales están seguros.",
+        codeCopied = "Código copiado."
+    )
+    "fr" -> AndroidAccountTexts(
+        sectionTitle = "Compte StreamForge (optionnel)",
+        sectionDesc = "Liez cette application à votre compte web pour synchroniser favoris et progression. L'application fonctionne sans compte et conserve tout en local.",
+        offlineNote = "Aucun compte connecté : toutes les données restent sur cet appareil et rien n'est envoyé au site.",
+        loginButton = "Connecter le compte",
+        connecting = "Démarrage de la connexion…",
+        waitingTitle = "Autoriser cet appareil",
+        waitingDesc = "Ouvrez la page de vérification dans votre navigateur et saisissez ce code :",
+        openBrowser = "Ouvrir la page de vérification",
+        copyCode = "Copier le code",
+        cancel = "Annuler",
+        signedInAs = "Connecté en tant que",
+        syncButton = "Synchroniser",
+        syncing = "Synchronisation…",
+        logout = "Déconnecter",
+        loginSuccess = "Compte connecté.",
+        syncSuccess = "Bibliothèque synchronisée.",
+        syncError = "Échec de la synchronisation. Vos données locales sont conservées.",
+        codeCopied = "Code copié."
+    )
+    else -> AndroidAccountTexts(
+        sectionTitle = "Account StreamForge (opzionale)",
+        sectionDesc = "Collega questa app al tuo account web per sincronizzare preferiti e progressi. L'app funziona anche senza account e salva tutto in locale.",
+        offlineNote = "Nessun account collegato: tutti i dati restano su questo dispositivo e nulla viene inviato al sito.",
+        loginButton = "Collega account",
+        connecting = "Avvio accesso…",
+        waitingTitle = "Autorizza questo dispositivo",
+        waitingDesc = "Apri la pagina di verifica nel browser (accedi se necessario) e inserisci questo codice:",
+        openBrowser = "Apri pagina di verifica",
+        copyCode = "Copia codice",
+        cancel = "Annulla",
+        signedInAs = "Connesso come",
+        syncButton = "Sincronizza ora",
+        syncing = "Sincronizzazione…",
+        logout = "Disconnetti",
+        loginSuccess = "Account collegato.",
+        syncSuccess = "Libreria sincronizzata.",
+        syncError = "Sincronizzazione non riuscita. I dati locali sono al sicuro.",
+        codeCopied = "Codice copiato."
+    )
+}

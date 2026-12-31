@@ -15,6 +15,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -70,6 +72,7 @@ import com.example.data.model.Episode
 import com.example.data.model.MediaItem
 import com.example.data.network.DomainManager
 import com.example.ui.*
+import com.example.ui.screens.AccountSettingsCard
 import com.example.ui.screens.AppSplashScreen
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.MainViewModel
@@ -813,8 +816,10 @@ private fun TvSettingsScreen(viewModel: MainViewModel) {
     val strings = s
     var statusMsg by remember { mutableStateOf("") }
 
-    Column(verticalArrangement = Arrangement.spacedBy(24.dp), modifier = Modifier.fillMaxSize()) {
+    Column(verticalArrangement = Arrangement.spacedBy(24.dp), modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Text(s.settings, color = SoftWhite, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+
+        AccountSettingsCard(viewModel = viewModel)
 
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(s.app_language_title, color = BodyWhite, fontSize = 16.sp)
@@ -847,7 +852,7 @@ private fun TvSettingsScreen(viewModel: MainViewModel) {
         if (statusMsg.isNotBlank()) {
             Text(statusMsg, color = ForgeOrange, fontSize = 15.sp)
         }
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(24.dp))
         Text("StreamForge TV v${com.example.BuildConfig.VERSION_NAME}", color = SteelGrey, fontSize = 13.sp)
     }
 }

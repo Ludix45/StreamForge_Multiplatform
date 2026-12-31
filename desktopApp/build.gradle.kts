@@ -41,6 +41,7 @@ kotlin {
             kotlin.srcDir(project(":app").file("src/main/java"))
             kotlin.exclude(
                 "**/MainActivity.kt",
+                "**/account/**",
                 "**/ui/**",
                 "**/data/database/**",
                 "**/data/network/DomainManager.kt",
@@ -93,14 +94,14 @@ compose.desktop {
             "--add-opens=java.base/java.nio=ALL-UNNAMED",
             "-DSENTRY_DSN=$sentryDsn",
             "-DUPDATE_CHANNEL=$updateChannel",
-            "-DAPP_VERSION=1.4.6"
+            "-DAPP_VERSION=1.4.7"
         )
 
         nativeDistributions {
             // Gradle builds the package format supported by the current host OS.
             targetFormats(TargetFormat.Msi, TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.Dmg)
             packageName = "StreamForge"
-            packageVersion = "1.4.6"
+            packageVersion = "1.4.7"
             // vlcj's native buffer helper uses sun.misc.Unsafe; the minimal Compose runtime
             // omits this module by default, which prevented video frames from reaching Compose.
             modules("jdk.unsupported")

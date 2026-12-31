@@ -67,9 +67,11 @@ import com.example.data.model.Season
 import com.example.data.network.DomainManager
 import com.example.data.network.HttpClient
 import com.example.data.network.Scraper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -350,6 +352,14 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
     var status by remember { mutableStateOf(strings.ready) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
 
+    // Account web opzionale: l'app resta completamente utilizzabile senza login.
+    var accountSession by remember { mutableStateOf<AccountSession?>(null) }
+    var accountRestoring by remember { mutableStateOf(true) }
+    var accountBusy by remember { mutableStateOf(false) }
+    var accountChallenge by remember { mutableStateOf<DeviceLoginChallenge?>(null) }
+    var accountError by remember { mutableStateOf<String?>(null) }
+    var accountLoginJob by remember { mutableStateOf<Job?>(null) }
+
     fun applyScraperSettings() {
         Scraper.defaultProviderLanguage = providerLanguage
     }
@@ -359,6 +369,14 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
         val safe = if (msg.length > 240) msg.take(240) + "…" else msg
         toastMessage = safe
         status = safe
+    }
+
+    fun toggleFavoriteEntry(entry: LibraryEntry) {
+        DesktopLibraryStore.toggleFavorite(entry)
+        val updated = DesktopLibraryStore.favorites()
+        favorites = updated
+        val nowFavorite = updated.any { it.provider == entry.provider && it.item.id == entry.item.id }
+        DesktopAccountManager.onFavoriteChanged(entry, nowFavorite)
     }
 
     // Auto-dismiss transient toast
@@ -443,6 +461,23 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
         if (update != null) availableUpdate = update
     }
 
+    LaunchedEffect(Unit) {
+        val restored = runCatching {
+            withContext(Dispatchers.IO) { DesktopAccountManager.restoreSession() }
+        }.getOrNull()
+        accountSession = restored
+        accountRestoring = false
+        if (restored != null) {
+            val synced = runCatching {
+                withContext(Dispatchers.IO) { DesktopAccountManager.syncAll() }
+            }.isSuccess
+            if (synced) {
+                favorites = DesktopLibraryStore.favorites()
+                continued = DesktopLibraryStore.continueWatching()
+            }
+        }
+    }
+
     LaunchedEffect(isHomeLoading) {
         if (!isHomeLoading) {
             delay(250)
@@ -503,6 +538,7 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
             playbackUrl = resolved
             currentEntry = recordedEntry
             runCatching { DesktopLibraryStore.saveProgress(recordedEntry) }
+            DesktopAccountManager.onProgressSaved(recordedEntry)
             continued = DesktopLibraryStore.continueWatching()
             com.aistudio.streamforge.SentryManager.logContentPlay(recordedEntry.item.name, recordedEntry.provider, recordedEntry.item.type)
             playerRecommendations = emptyList()
@@ -601,7 +637,9 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
     var episodeProgressTick by remember { mutableStateOf(0) }
     val savePlaybackProgress: (Long, Long) -> Unit = { position, duration ->
         currentEntry?.let { entry ->
-            DesktopLibraryStore.saveProgress(entry.copy(resumePositionMs = position, durationMs = duration))
+            val updated = entry.copy(resumePositionMs = position, durationMs = duration)
+            DesktopLibraryStore.saveProgress(updated)
+            DesktopAccountManager.onProgressSaved(updated)
         }
         continued = DesktopLibraryStore.continueWatching()
         episodeProgressTick++
@@ -707,10 +745,7 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                         favorites.any { it.provider == entry.provider && it.item.id == entry.item.id }
                     } == true,
                     onToggleFavorite = {
-                        currentEntry?.let { entry ->
-                            DesktopLibraryStore.toggleFavorite(entry)
-                            favorites = DesktopLibraryStore.favorites()
-                        }
+                        currentEntry?.let { entry -> toggleFavoriteEntry(entry) }
                     },
                     onSelectSeason = { number ->
                         selectedSeason = seasons.firstOrNull { it.number == number }
@@ -787,8 +822,7 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                                 },
                                 onOpen = { openDetails(selectedProvider, it) },
                                 onFavorite = { item ->
-                                    DesktopLibraryStore.toggleFavorite(LibraryEntry(selectedProvider.label, item))
-                                    favorites = DesktopLibraryStore.favorites()
+                                    toggleFavoriteEntry(LibraryEntry(selectedProvider.label, item))
                                 },
                                 isFavorite = { item ->
                                     favorites.any { it.provider == selectedProvider.label && it.item.id == item.id }
@@ -812,8 +846,7 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                                     favorite = favorites.any { it.provider == selectedItemProvider.label && it.item.id == item.id },
                                     onBack = { page = previousPage },
                                     onFavorite = {
-                                        DesktopLibraryStore.toggleFavorite(LibraryEntry(selectedItemProvider.label, item))
-                                        favorites = DesktopLibraryStore.favorites()
+                                        toggleFavoriteEntry(LibraryEntry(selectedItemProvider.label, item))
                                     },
                                     onSwitchLanguage = { switchDetailsLanguage(it) },
                                     onSeason = { season ->
@@ -876,6 +909,7 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                                 onResume = { entry -> play(entry) },
                                 onRemove = { entry ->
                                     DesktopLibraryStore.removeContinue(entry)
+                                    DesktopAccountManager.onContinueRemoved(entry)
                                     continued = DesktopLibraryStore.continueWatching()
                                 }
                             )
@@ -891,10 +925,7 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                                 onExplore = { navigateTo(DesktopPage.SEARCH) },
                                 onOpen = { entry -> openDetails(Provider.from(entry.provider), entry.item) },
                                 onResume = null,
-                                onRemove = { entry ->
-                                    DesktopLibraryStore.toggleFavorite(entry)
-                                    favorites = DesktopLibraryStore.favorites()
-                                }
+                                onRemove = { entry -> toggleFavoriteEntry(entry) }
                             )
 
                             DesktopPage.SETTINGS -> SettingsPage(
@@ -903,6 +934,90 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                                 providerLanguage = providerLanguage,
                                 subtitleLanguage = subtitleLanguage,
                                 status = status,
+                                accountSession = accountSession,
+                                accountRestoring = accountRestoring,
+                                accountBusy = accountBusy,
+                                accountChallenge = accountChallenge,
+                                accountError = accountError,
+                                accountTexts = remember(appLanguage) { accountTextsFor(appLanguage) },
+                                onAccountLogin = {
+                                    accountLoginJob?.cancel()
+                                    accountError = null
+                                    accountChallenge = null
+                                    accountBusy = true
+                                    accountLoginJob = scope.launch {
+                                        try {
+                                            val challenge = DesktopAccountManager.startDeviceLogin()
+                                            accountChallenge = challenge
+                                            val session = DesktopAccountManager.pollDeviceLogin(challenge)
+                                            accountSession = session
+                                            accountChallenge = null
+                                            accountBusy = false
+                                            val synced = runCatching { DesktopAccountManager.syncAll() }.isSuccess
+                                            if (synced) {
+                                                favorites = DesktopLibraryStore.favorites()
+                                                continued = DesktopLibraryStore.continueWatching()
+                                            }
+                                            showToast(accountTextsFor(appLanguage).loginSuccess)
+                                        } catch (e: CancellationException) {
+                                            accountChallenge = null
+                                            accountBusy = false
+                                        } catch (e: Exception) {
+                                            accountChallenge = null
+                                            accountBusy = false
+                                            accountError = e.message ?: "Accesso non riuscito."
+                                        }
+                                    }
+                                },
+                                onAccountCancelLogin = {
+                                    accountLoginJob?.cancel()
+                                    accountLoginJob = null
+                                    accountChallenge = null
+                                    accountBusy = false
+                                    accountError = null
+                                },
+                                onAccountLogout = {
+                                    accountLoginJob?.cancel()
+                                    accountLoginJob = null
+                                    accountError = null
+                                    accountBusy = true
+                                    scope.launch {
+                                        runCatching {
+                                            withContext(Dispatchers.IO) { DesktopAccountManager.logout() }
+                                        }
+                                        accountSession = null
+                                        accountChallenge = null
+                                        accountBusy = false
+                                    }
+                                },
+                                onAccountSync = {
+                                    accountError = null
+                                    accountBusy = true
+                                    scope.launch {
+                                        val result = runCatching {
+                                            withContext(Dispatchers.IO) { DesktopAccountManager.syncAll() }
+                                        }
+                                        result.onSuccess {
+                                            accountSession = DesktopAccountManager.currentSession() ?: accountSession
+                                            favorites = DesktopLibraryStore.favorites()
+                                            continued = DesktopLibraryStore.continueWatching()
+                                            showToast(accountTextsFor(appLanguage).syncSuccess)
+                                        }.onFailure { e ->
+                                            accountError = if (e is AccountException && e.code == "unauthenticated") {
+                                                accountSession = null
+                                                e.message
+                                            } else accountTextsFor(appLanguage).syncError
+                                        }
+                                        accountBusy = false
+                                    }
+                                },
+                                onAccountOpenBrowser = { url ->
+                                    runCatching { Desktop.getDesktop().browse(java.net.URI(url)) }
+                                },
+                                onAccountCopyCode = { code ->
+                                    copyToClipboard(code)
+                                    showToast(accountTextsFor(appLanguage).codeCopied)
+                                },
                                 onAppLanguage = { lang ->
                                     appLanguage = lang
                                     DesktopLibraryStore.setAppLanguage(lang)
@@ -924,6 +1039,7 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                                 },
                                 onResetHistory = {
                                     DesktopLibraryStore.clearHistory()
+                                    DesktopAccountManager.onHistoryCleared()
                                     continued = emptyList()
                                     recommended = emptyList()
                                     showToast(strings.historyCleared)
@@ -2194,6 +2310,18 @@ private fun SettingsPage(
     providerLanguage: String,
     subtitleLanguage: String,
     status: String,
+    accountSession: AccountSession?,
+    accountRestoring: Boolean,
+    accountBusy: Boolean,
+    accountChallenge: DeviceLoginChallenge?,
+    accountError: String?,
+    accountTexts: AccountTexts,
+    onAccountLogin: () -> Unit,
+    onAccountCancelLogin: () -> Unit,
+    onAccountLogout: () -> Unit,
+    onAccountSync: () -> Unit,
+    onAccountOpenBrowser: (String) -> Unit,
+    onAccountCopyCode: (String) -> Unit,
     onAppLanguage: (String) -> Unit,
     onProviderLanguage: (String) -> Unit,
     onSubtitleLanguage: (String) -> Unit,
@@ -2210,6 +2338,23 @@ private fun SettingsPage(
     ) {
         item {
             Text(strings.settingsTitle, style = MaterialTheme.typography.headlineMedium, color = DesktopColors.TextPrimary)
+        }
+
+        item {
+            AccountSettingsCard(
+                texts = accountTexts,
+                session = accountSession,
+                restoring = accountRestoring,
+                busy = accountBusy,
+                challenge = accountChallenge,
+                error = accountError,
+                onLogin = onAccountLogin,
+                onCancelLogin = onAccountCancelLogin,
+                onLogout = onAccountLogout,
+                onSync = onAccountSync,
+                onOpenBrowser = onAccountOpenBrowser,
+                onCopyCode = onAccountCopyCode
+            )
         }
 
         // Language Section
@@ -2311,6 +2456,110 @@ private fun SettingsPage(
                 TextButton(onClick = { showConfirm = false }) { Text(strings.cancel, color = DesktopColors.TextSecondary) }
             }
         )
+    }
+}
+
+@Composable
+private fun AccountSettingsCard(
+    texts: AccountTexts,
+    session: AccountSession?,
+    restoring: Boolean,
+    busy: Boolean,
+    challenge: DeviceLoginChallenge?,
+    error: String?,
+    onLogin: () -> Unit,
+    onCancelLogin: () -> Unit,
+    onLogout: () -> Unit,
+    onSync: () -> Unit,
+    onOpenBrowser: (String) -> Unit,
+    onCopyCode: (String) -> Unit
+) = SettingsCard(texts.sectionTitle) {
+    Text(texts.sectionDesc, style = MaterialTheme.typography.bodyMedium, color = DesktopColors.TextBody)
+    when {
+        restoring -> {
+            Text(texts.connecting, style = MaterialTheme.typography.bodySmall, color = DesktopColors.TextSecondary)
+        }
+        session == null -> {
+            Text(texts.offlineNote, style = MaterialTheme.typography.bodySmall, color = DesktopColors.TextSecondary)
+            if (challenge != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = DesktopColors.SurfaceVariant,
+                    border = BorderStroke(1.dp, DesktopColors.Border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(texts.waitingTitle, style = MaterialTheme.typography.titleMedium, color = DesktopColors.TextPrimary, fontWeight = FontWeight.Bold)
+                        Text(texts.waitingDesc, style = MaterialTheme.typography.bodyMedium, color = DesktopColors.TextSecondary)
+                        Text(challenge.userCode, style = MaterialTheme.typography.headlineMedium, color = DesktopColors.Accent, fontWeight = FontWeight.Bold)
+                        Text(challenge.verificationUri, style = MaterialTheme.typography.bodySmall, color = DesktopColors.TextSecondary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = { onOpenBrowser(challenge.verificationUriComplete) },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = DesktopColors.Accent, contentColor = DesktopColors.Background)
+                            ) { Text(texts.openBrowser, fontWeight = FontWeight.Bold) }
+                            OutlinedButton(
+                                onClick = { onCopyCode(challenge.userCode) },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, DesktopColors.Border)
+                            ) { Text(texts.copyCode, color = DesktopColors.TextPrimary) }
+                        }
+                        TextButton(onClick = onCancelLogin) { Text(texts.cancel, color = DesktopColors.TextSecondary) }
+                    }
+                }
+            } else {
+                Button(
+                    onClick = onLogin,
+                    enabled = !busy,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = DesktopColors.Accent, contentColor = DesktopColors.Background)
+                ) {
+                    if (busy) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = DesktopColors.Background, strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(if (busy) texts.connecting else texts.loginButton, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        else -> {
+            Text(
+                "${texts.signedInAs} ${session.profile.displayName} (@${session.profile.username})",
+                style = MaterialTheme.typography.bodyLarge,
+                color = DesktopColors.TextPrimary,
+                fontWeight = FontWeight.Bold
+            )
+            if (session.profile.email.isNotBlank()) {
+                Text(session.profile.email, style = MaterialTheme.typography.bodySmall, color = DesktopColors.TextSecondary)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(
+                    onClick = onSync,
+                    enabled = !busy,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = DesktopColors.Accent, contentColor = DesktopColors.Background)
+                ) {
+                    if (busy) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = DesktopColors.Background, strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(if (busy) texts.syncing else texts.syncButton, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = onLogout,
+                    enabled = !busy,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, DesktopColors.Border)
+                ) { Text(texts.logout, color = DesktopColors.TextPrimary) }
+            }
+        }
+    }
+    if (error != null) {
+        Text(error, style = MaterialTheme.typography.bodySmall, color = DesktopColors.Danger)
     }
 }
 

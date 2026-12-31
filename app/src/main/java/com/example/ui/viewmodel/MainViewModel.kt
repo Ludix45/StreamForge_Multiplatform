@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -1372,7 +1373,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         applyServerStateToRoom(state)
     }
 
-    private fun applyServerStateToRoom(state: JSONObject) {
+    private suspend fun applyServerStateToRoom(state: JSONObject) {
         state.optJSONArray("favorites")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val item = arr.optJSONObject(i) ?: continue

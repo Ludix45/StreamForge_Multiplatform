@@ -536,9 +536,9 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                 playEntry.copy(provider = Provider.STREAMING_COMMUNITY.label)
             } else playEntry
             playbackUrl = resolved
-            currentEntry = recordedEntry
-            runCatching { DesktopLibraryStore.saveProgress(recordedEntry) }
-            DesktopAccountManager.onProgressSaved(recordedEntry)
+            val stampedEntry = runCatching { DesktopLibraryStore.saveProgress(recordedEntry) }.getOrDefault(recordedEntry)
+            currentEntry = stampedEntry
+            DesktopAccountManager.onProgressSaved(stampedEntry)
             continued = DesktopLibraryStore.continueWatching()
             com.aistudio.streamforge.SentryManager.logContentPlay(recordedEntry.item.name, recordedEntry.provider, recordedEntry.item.type)
             playerRecommendations = emptyList()
@@ -584,7 +584,11 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
                     .getOrDefault(emptyList())
             }
             seasons = loadedSeasons
-            val targetSeason = preferredSeason?.let { num -> loadedSeasons.firstOrNull { it.number == num } }
+            val lastContinued = DesktopLibraryStore.continueWatching().firstOrNull {
+                it.provider == provider.label && it.item.id == enrichedItem.id
+            }
+            val desiredSeason = preferredSeason ?: lastContinued?.seasonNumber
+            val targetSeason = desiredSeason?.let { num -> loadedSeasons.firstOrNull { it.number == num } }
                 ?: loadedSeasons.firstOrNull()
             selectedSeason = targetSeason
             episodes = targetSeason?.let { s ->
@@ -638,8 +642,9 @@ fun StreamForgeDesktopApp(windowState: WindowState) {
     val savePlaybackProgress: (Long, Long) -> Unit = { position, duration ->
         currentEntry?.let { entry ->
             val updated = entry.copy(resumePositionMs = position, durationMs = duration)
-            DesktopLibraryStore.saveProgress(updated)
-            DesktopAccountManager.onProgressSaved(updated)
+            val stamped = DesktopLibraryStore.saveProgress(updated)
+            currentEntry = stamped
+            DesktopAccountManager.onProgressSaved(stamped)
         }
         continued = DesktopLibraryStore.continueWatching()
         episodeProgressTick++

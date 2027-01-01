@@ -24,7 +24,10 @@ import java.net.URLEncoder
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.SecureRandom
+import java.text.SimpleDateFormat
 import java.util.Base64
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
@@ -496,14 +499,15 @@ object DesktopAccountManager {
     }
 
     private fun progressPayload(): List<JSONObject> {
-        val seen = HashSet<String>()
-        val out = ArrayList<JSONObject>()
+        val newest = LinkedHashMap<String, LibraryEntry>()
         (DesktopLibraryStore.history() + DesktopLibraryStore.continueWatching()).forEach { entry ->
-            if (seen.add(progressKey(entry))) {
-                out.add(progressBody(entry))
+            val key = progressKey(entry)
+            val existing = newest[key]
+            if (existing == null || entry.timestamp > existing.timestamp) {
+                newest[key] = entry
             }
         }
-        return out
+        return newest.values.map { progressBody(it) }
     }
 
     private fun progressKey(entry: LibraryEntry): String = listOf(
@@ -521,6 +525,7 @@ object DesktopAccountManager {
             .put("episode", if (isMovie) 0 else (entry.episode?.number ?: 1))
             .put("position", entry.resumePositionMs.coerceAtLeast(0L) / 1000.0)
             .put("duration", entry.durationMs.coerceAtLeast(0L) / 1000.0)
+            .put("updated_at_ms", entry.timestamp)
     }
 
     private fun serverItem(entry: LibraryEntry): JSONObject {
@@ -567,7 +572,8 @@ object DesktopAccountManager {
                 val episode = row.optInt("episode", 0)
                 val position = row.optDouble("position", 0.0)
                 val duration = row.optDouble("duration", 0.0)
-                entryFromServerItem(item, season, episode, position, duration)?.let { progressEntries.add(it) }
+                val timestampMs = serverTimestampMs(row)
+                entryFromServerItem(item, season, episode, position, duration, timestampMs)?.let { progressEntries.add(it) }
             }
         }
         if (progressEntries.isNotEmpty()) {
@@ -575,12 +581,25 @@ object DesktopAccountManager {
         }
     }
 
+    private fun serverTimestampMs(row: JSONObject): Long {
+        val direct = row.optLong("updated_at_ms", 0L)
+        if (direct > 0L) return direct
+        val raw = row.optString("updated_at", "").trim()
+        if (raw.isEmpty()) return 0L
+        return runCatching {
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }.parse(raw.replace('T', ' ').trimEnd('Z').substringBefore('.'))?.time ?: 0L
+        }.getOrDefault(0L)
+    }
+
     private fun entryFromServerItem(
         item: JSONObject,
         season: Int,
         episode: Int,
         positionSeconds: Double,
-        durationSeconds: Double
+        durationSeconds: Double,
+        timestampMs: Long = 0L
     ): LibraryEntry? {
         val idStr = item.optString("id").trim()
         val name = item.optString("name").trim()
@@ -629,7 +648,8 @@ object DesktopAccountManager {
             seasonNumber = if (isSeries && season > 0) season else null,
             episode = ep,
             resumePositionMs = (positionSeconds * 1000.0).toLong().coerceAtLeast(0L),
-            durationMs = (durationSeconds * 1000.0).toLong().coerceAtLeast(0L)
+            durationMs = (durationSeconds * 1000.0).toLong().coerceAtLeast(0L),
+            timestamp = timestampMs
         )
     }
 
@@ -782,7 +802,7 @@ object DesktopAccountManager {
         val builder = Request.Builder()
             .url("$baseUrl/api.php?action=$encodedAction")
             .header("Accept", "application/json")
-            .header("User-Agent", "StreamForge-Desktop/1.4.7")
+            .header("User-Agent", "StreamForge-Desktop/1.4.8")
         if (bearer != null) {
             builder.header("Authorization", "Bearer $bearer")
         }

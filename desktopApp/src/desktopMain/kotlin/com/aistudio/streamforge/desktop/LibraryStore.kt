@@ -17,12 +17,15 @@ data class LibraryEntry(
     val resumePositionMs: Long = 0L,
     /** Total duration in milliseconds. */
     val durationMs: Long = 0L,
+    /** Ultimo aggiornamento (epoch ms), usato per unire i progressi tra dispositivi. */
+    val timestamp: Long = 0L,
 )
 
 /** Progress saved for a single episode. */
 data class EpisodeProgressInfo(
     val positionMs: Long,
-    val durationMs: Long
+    val durationMs: Long,
+    val timestampMs: Long = 0L
 ) {
     val fraction: Float
         get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
@@ -98,34 +101,36 @@ object DesktopLibraryStore {
         write(FAVORITES, items)
     }
 
-    fun saveProgress(entry: LibraryEntry) {
+    fun saveProgress(entry: LibraryEntry): LibraryEntry {
+        val stamped = entry.copy(timestamp = System.currentTimeMillis())
         runCatching {
             // Save per-episode progress when playing a series episode.
-            val episode = entry.episode
-            val season = entry.seasonNumber
+            val episode = stamped.episode
+            val season = stamped.seasonNumber
             if (episode != null && season != null) {
-                val existing = episodeProgress(entry.provider, entry.item.id, season, episode.id)
+                val existing = episodeProgress(stamped.provider, stamped.item.id, season, episode.id)
                 // Non azzerare subito un episodio già completato quando lo si riapre da zero.
-                if (existing == null || entry.durationMs > 0L || entry.resumePositionMs > 0L) {
-                    putEpisodeProgress(entry.provider, entry.item.id, season, episode.id, entry.resumePositionMs, entry.durationMs)
+                if (existing == null || stamped.durationMs > 0L || stamped.resumePositionMs > 0L) {
+                    putEpisodeProgress(stamped.provider, stamped.item.id, season, episode.id, stamped.resumePositionMs, stamped.durationMs, stamped.timestamp)
                 }
             }
 
             // Save to continue watching (last per item)
             val items = continueWatching()
-                .filterNot { it.provider == entry.provider && it.item.id == entry.item.id }
+                .filterNot { it.provider == stamped.provider && it.item.id == stamped.item.id }
                 .toMutableList()
-            items.add(0, entry)
+            items.add(0, stamped)
             write(CONTINUE, items.take(40))
 
             // Save to history: aggiorna l'entry esistente per titolo/episodio invece
             // di aggiungere un duplicato a ogni tick di avanzamento.
             val historyItems = history()
-                .filterNot { entryIdentity(it) == entryIdentity(entry) }
+                .filterNot { entryIdentity(it) == entryIdentity(stamped) }
                 .toMutableList()
-            historyItems.add(0, entry)
+            historyItems.add(0, stamped)
             write(HISTORY, historyItems.take(120))
         }
+        return stamped
     }
 
     private fun entryIdentity(entry: LibraryEntry): String = listOf(
@@ -146,7 +151,7 @@ object DesktopLibraryStore {
             val key = episodeKey(provider, mediaId, seasonNumber, episodeId)
             if (!root.has(key)) return null
             val obj = root.getJSONObject(key)
-            EpisodeProgressInfo(obj.optLong("position", 0L), obj.optLong("duration", 0L))
+            EpisodeProgressInfo(obj.optLong("position", 0L), obj.optLong("duration", 0L), obj.optLong("timestamp", 0L))
         }.getOrNull()
     }
 
@@ -161,7 +166,7 @@ object DesktopLibraryStore {
                     val episodeId = key.removePrefix(prefix).toLongOrNull()
                     if (episodeId != null) {
                         val obj = root.getJSONObject(key)
-                        result[episodeId] = EpisodeProgressInfo(obj.optLong("position", 0L), obj.optLong("duration", 0L))
+                        result[episodeId] = EpisodeProgressInfo(obj.optLong("position", 0L), obj.optLong("duration", 0L), obj.optLong("timestamp", 0L))
                     }
                 }
             }
@@ -197,13 +202,21 @@ object DesktopLibraryStore {
     private fun episodeKey(provider: String, mediaId: Long, seasonNumber: Int, episodeId: Long): String =
         "$provider|$mediaId|$seasonNumber|$episodeId"
 
-    private fun putEpisodeProgress(provider: String, mediaId: Long, seasonNumber: Int, episodeId: Long, positionMs: Long, durationMs: Long) {
+    private fun putEpisodeProgress(
+        provider: String,
+        mediaId: Long,
+        seasonNumber: Int,
+        episodeId: Long,
+        positionMs: Long,
+        durationMs: Long,
+        timestampMs: Long = System.currentTimeMillis()
+    ) {
         runCatching {
             val root = episodeProgressRoot()
             root.put(episodeKey(provider, mediaId, seasonNumber, episodeId), JSONObject().apply {
                 put("position", positionMs)
                 put("duration", durationMs)
-                put("timestamp", System.currentTimeMillis())
+                put("timestamp", timestampMs.takeIf { it > 0L } ?: System.currentTimeMillis())
             })
             writeRaw(EPISODE_PROGRESS, root.toString())
         }
@@ -235,8 +248,8 @@ object DesktopLibraryStore {
     }
 
     /**
-     * Unisce i progressi remoti senza sovrascrivere quelli già presenti in locale:
-     * un titolo/episodio nuovo viene importato, uno già iniziato resta com'è.
+     * Unisce i progressi remoti confrontando i timestamp: aggiorna un episodio o
+     * l'ultimo episodio da riprendere solo se il server è più recente del locale.
      */
     fun mergeServerProgress(entries: List<LibraryEntry>) {
         runCatching {
@@ -245,36 +258,61 @@ object DesktopLibraryStore {
             var contChanged = false
             var histChanged = false
             entries.forEach { entry ->
+                val ts = entry.timestamp
                 val episode = entry.episode
                 val season = entry.seasonNumber
                 if (episode != null && season != null) {
                     val existing = episodeProgress(entry.provider, entry.item.id, season, episode.id)
-                    if (existing == null || existing.positionMs <= 0L) {
-                        putEpisodeProgress(entry.provider, entry.item.id, season, episode.id, entry.resumePositionMs, entry.durationMs)
+                    if (existing == null || existing.positionMs <= 0L || ts > existing.timestampMs) {
+                        if (ts > 0L || existing == null) {
+                            putEpisodeProgress(entry.provider, entry.item.id, season, episode.id, entry.resumePositionMs, entry.durationMs, ts)
+                        }
                     }
-                    if (cont.none { it.provider == entry.provider && it.item.id == entry.item.id }) {
-                        cont.add(0, entry)
-                        contChanged = true
+                    val existingCont = cont.firstOrNull { it.provider == entry.provider && it.item.id == entry.item.id }
+                    if (existingCont == null || ts > existingCont.timestamp ||
+                        (existingCont.episode == null && existingCont.resumePositionMs <= 0L)
+                    ) {
+                        if (ts > 0L || existingCont == null) {
+                            cont.removeAll { it.provider == entry.provider && it.item.id == entry.item.id }
+                            cont.add(0, entry)
+                            contChanged = true
+                        }
                     }
-                    if (hist.none { entryIdentity(it) == entryIdentity(entry) }) {
-                        hist.add(0, entry)
+                    val idx = hist.indexOfFirst { entryIdentity(it) == entryIdentity(entry) }
+                    if (idx < 0) {
+                        if (ts > 0L || existingCont == null) {
+                            hist.add(0, entry)
+                            histChanged = true
+                        }
+                    } else if (ts > hist[idx].timestamp) {
+                        hist[idx] = entry
                         histChanged = true
                     }
                 } else {
-                    val existing = cont.firstOrNull { it.provider == entry.provider && it.item.id == entry.item.id && it.episode == null }
-                    if (existing == null || existing.resumePositionMs <= 0L) {
-                        cont.removeAll { it.provider == entry.provider && it.item.id == entry.item.id && it.episode == null }
-                        cont.add(0, entry)
-                        contChanged = true
+                    val existingCont = cont.firstOrNull { it.provider == entry.provider && it.item.id == entry.item.id }
+                    if (existingCont == null || ts > existingCont.timestamp ||
+                        (existingCont.episode == null && existingCont.resumePositionMs <= 0L)
+                    ) {
+                        if (ts > 0L || existingCont == null) {
+                            cont.removeAll { it.provider == entry.provider && it.item.id == entry.item.id }
+                            cont.add(0, entry)
+                            contChanged = true
+                        }
                     }
-                    if (hist.none { entryIdentity(it) == entryIdentity(entry) }) {
-                        hist.add(0, entry)
+                    val idx = hist.indexOfFirst { entryIdentity(it) == entryIdentity(entry) }
+                    if (idx < 0) {
+                        if (ts > 0L || existingCont == null) {
+                            hist.add(0, entry)
+                            histChanged = true
+                        }
+                    } else if (ts > hist[idx].timestamp) {
+                        hist[idx] = entry
                         histChanged = true
                     }
                 }
             }
-            if (contChanged) write(CONTINUE, cont.take(40))
-            if (histChanged) write(HISTORY, hist.take(120))
+            if (contChanged) write(CONTINUE, cont.sortedByDescending { it.timestamp }.take(40))
+            if (histChanged) write(HISTORY, hist.sortedByDescending { it.timestamp }.take(120))
         }
     }
 
@@ -348,6 +386,7 @@ object DesktopLibraryStore {
         put("season", entry.seasonNumber)
         put("position", entry.resumePositionMs)
         put("duration", entry.durationMs)
+        put("timestamp", entry.timestamp)
         entry.episode?.let {
             put("episodeId", it.id)
             put("episodeNumber", it.number)
@@ -378,7 +417,8 @@ object DesktopLibraryStore {
             seasonNumber = value.optInt("season", -1).takeIf { it >= 0 },
             episode = episode,
             resumePositionMs = value.optLong("position", 0L),
-            durationMs = value.optLong("duration", 0L)
+            durationMs = value.optLong("duration", 0L),
+            timestamp = value.optLong("timestamp", 0L)
         )
     }
 }

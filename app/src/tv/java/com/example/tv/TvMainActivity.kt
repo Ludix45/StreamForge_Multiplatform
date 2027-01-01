@@ -28,6 +28,11 @@ class TvMainActivity : ComponentActivity() {
         MainViewModelFactory(application)
     }
 
+    override fun onResume() {
+        super.onResume()
+        viewModel.syncAccountOnForeground()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 

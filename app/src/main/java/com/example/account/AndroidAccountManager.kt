@@ -417,7 +417,7 @@ object AndroidAccountManager {
         val builder = Request.Builder()
             .url(url)
             .header("Accept", "application/json")
-            .header("User-Agent", "StreamForge-Android/1.4.7")
+            .header("User-Agent", "StreamForge-Android/1.4.8")
         if (bearer != null) {
             builder.header("Authorization", "Bearer $bearer")
         }

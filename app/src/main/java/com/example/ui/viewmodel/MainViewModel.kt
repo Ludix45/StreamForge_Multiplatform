@@ -37,9 +37,14 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val db = AppDatabase.getDatabase(application)
@@ -61,6 +66,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _accountError = MutableStateFlow<String?>(null)
     val accountError = _accountError.asStateFlow()
     private var accountLoginJob: Job? = null
+    private val accountSyncMutex = Mutex()
 
     private val _appLanguage = MutableStateFlow(prefs.getString("app_language", "en") ?: "en")
     val appLanguage = _appLanguage.asStateFlow()
@@ -477,6 +483,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
+            val provider = _selectedProvider.value
+            val latestWatchedSeason = runCatching {
+                val cont = dao.getById("${provider}_${item.id}")
+                val latestEp = episodeProgressDao.getAll().first()
+                    .filter { it.provider == provider && it.mediaId == item.id }
+                    .maxByOrNull { it.timestamp }
+                latestEp?.seasonNumber ?: cont?.lastSeasonNumber
+            }.getOrNull()
+            val desiredSeason = initialSeasonNumber ?: latestWatchedSeason
             // Catalog titles: seasons/episodes always come from Cinemeta, so details
             // render even if a streaming provider domain is temporarily unavailable.
             if (Scraper.isCatalogItem(item) && _selectedProvider.value != "AnimeWorld" && _selectedProvider.value != "AnimeUnity") {
@@ -492,7 +507,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val czSeasons = Scraper.getCinezoSeasons(item)
                         _seasons.value = czSeasons
                         if (czSeasons.isNotEmpty()) {
-                            val targetSeasonNum = initialSeasonNumber ?: czSeasons.first().number
+                            val targetSeasonNum = desiredSeason ?: czSeasons.first().number
                             val targetSn = czSeasons.find { it.number == targetSeasonNum } ?: czSeasons.first()
                             _selectedSeasonNumber.value = targetSn.number
                             _episodes.value = targetSn.episodes
@@ -527,7 +542,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val czSeasons = Scraper.getCinezoSeasons(targetItem)
                         _seasons.value = czSeasons
                         if (czSeasons.isNotEmpty()) {
-                            val targetSeasonNum = initialSeasonNumber ?: czSeasons.first().number
+                            val targetSeasonNum = desiredSeason ?: czSeasons.first().number
                             val targetSn = czSeasons.find { it.number == targetSeasonNum } ?: czSeasons.first()
                             _selectedSeasonNumber.value = targetSn.number
                             _episodes.value = targetSn.episodes
@@ -560,7 +575,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val scSeasons = Scraper.getStreamingCommunitySeasons(targetItem)
                         _seasons.value = scSeasons
                         if (scSeasons.isNotEmpty()) {
-                            val targetSeason = initialSeasonNumber ?: scSeasons.first().number
+                            val targetSeason = desiredSeason ?: scSeasons.first().number
                             _selectedSeasonNumber.value = targetSeason
                             loadEpisodesForSc(targetItem, targetSeason)
                         }
@@ -569,7 +584,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val esSeasons = Scraper.getEuroStreamingSeasons(targetItem)
                         _seasons.value = esSeasons
                         if (esSeasons.isNotEmpty()) {
-                            val targetSeasonNum = initialSeasonNumber ?: esSeasons.first().number
+                            val targetSeasonNum = desiredSeason ?: esSeasons.first().number
                             val targetSn = esSeasons.find { it.number == targetSeasonNum } ?: esSeasons.first()
                             _selectedSeasonNumber.value = targetSn.number
                             _episodes.value = targetSn.episodes
@@ -580,10 +595,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             val czSeasons = Scraper.getCinezoSeasons(targetItem)
                             _seasons.value = czSeasons
                             if (czSeasons.isNotEmpty()) {
-                                val targetSeasonNum = initialSeasonNumber ?: czSeasons.first().number
+                                val targetSeasonNum = desiredSeason ?: czSeasons.first().number
                                 val targetSn = czSeasons.find { it.number == targetSeasonNum } ?: czSeasons.first()
                                 _selectedSeasonNumber.value = targetSn.number
-                                _episodes.value = czSeasons.first().episodes
+                                _episodes.value = targetSn.episodes
                             }
                         }
                     }
@@ -604,9 +619,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             val mgSeasons = Scraper.getMostraGuardaSeasons(targetItem)
                             _seasons.value = mgSeasons
                             if (mgSeasons.isNotEmpty()) {
-                                val firstSeason = mgSeasons.first().number
-                                _selectedSeasonNumber.value = firstSeason
-                                _episodes.value = mgSeasons.first().episodes
+                                val targetSeasonNum = desiredSeason ?: mgSeasons.first().number
+                                val targetSn = mgSeasons.find { it.number == targetSeasonNum } ?: mgSeasons.first()
+                                _selectedSeasonNumber.value = targetSn.number
+                                _episodes.value = targetSn.episodes
                             }
                         }
                     }
@@ -696,10 +712,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val lastWatchedEpisodeForSelected: StateFlow<ContinueWatchingItem?> = combine(
         _selectedMediaItem,
-        continueWatchingList
-    ) { item, list ->
-        if (item == null) null
-        else list.find { it.mediaId == item.id && it.provider == _selectedProvider.value }
+        continueWatchingList,
+        episodeProgressList
+    ) { item, list, progressList ->
+        if (item == null) {
+            null
+        } else {
+            val provider = _selectedProvider.value
+            val cont = list.find { it.mediaId == item.id && it.provider == provider }
+            val latestEp = progressList
+                .filter { it.provider == provider && it.mediaId == item.id }
+                .maxByOrNull { it.timestamp }
+            if (latestEp != null && (cont == null || latestEp.timestamp > cont.timestamp)) {
+                ContinueWatchingItem(
+                    id = "${provider}_${item.id}",
+                    provider = provider,
+                    mediaId = item.id,
+                    name = item.name,
+                    type = item.type,
+                    slug = item.slug,
+                    posterUrl = item.posterUrl,
+                    year = item.year,
+                    lastEpisodeId = latestEp.episodeId,
+                    lastEpisodeNumber = latestEp.episodeNumber,
+                    lastEpisodeName = if (cont != null && cont.lastEpisodeId == latestEp.episodeId && cont.lastSeasonNumber == latestEp.seasonNumber) {
+                        cont.lastEpisodeName
+                    } else {
+                        "Episodio ${latestEp.episodeNumber}"
+                    },
+                    lastSeasonNumber = latestEp.seasonNumber,
+                    timestamp = latestEp.timestamp,
+                    lastPositionMillis = latestEp.positionMillis,
+                    durationMillis = latestEp.durationMillis
+                )
+            } else {
+                cont
+            }
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     /** Finds a StreamingCommunity match for a Cinemeta catalog title, refreshing domains once if needed. */
@@ -1320,7 +1369,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun performAccountSync() {
+    /** Sincronizzazione silenziosa all'apertura/ripresa dell'app (mobile e TV). */
+    fun syncAccountOnForeground() {
+        if (accountLoginJob?.isActive == true) return
+        viewModelScope.launch {
+            val session = _accountSession.value ?: runCatching {
+                withContext(Dispatchers.IO) { AndroidAccountManager.restoreSession() }
+            }.getOrNull() ?: return@launch
+            _accountSession.value = session
+            runCatching { withContext(Dispatchers.IO) { performAccountSync() } }
+            _accountSession.value = AndroidAccountManager.currentSession() ?: session
+        }
+    }
+
+    private suspend fun performAccountSync() = accountSyncMutex.withLock {
         val favorites = JSONArray()
         val favs = runCatching { favDao.getAll().first() }.getOrDefault(emptyList())
         val favMeta = HashMap<String, MetaInfo>()
@@ -1340,37 +1402,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        val progress = JSONArray()
-        val seen = HashSet<String>()
-        fun addProgress(provider: String, mediaId: Long, season: Int, episode: Int, posMs: Long, durMs: Long) {
+        val progressByKey = LinkedHashMap<String, Pair<Long, JSONObject>>()
+        fun addProgress(
+            provider: String,
+            mediaId: Long,
+            season: Int,
+            episode: Int,
+            posMs: Long,
+            durMs: Long,
+            timestampMs: Long
+        ) {
             val info = meta["${provider}_${mediaId}"] ?: MetaInfo(provider, mediaId, "Titolo $mediaId", "movie", "", null, null)
             val itemJson = serverItemRaw(info.provider, info.mediaId, info.name, info.type, info.slug, info.posterUrl, info.year)
             val key = "${itemJson.optString("id")}|$season|$episode"
-            if (!seen.add(key)) return
             if (posMs <= 0L && durMs <= 0L) return
-            progress.put(
-                JSONObject()
-                    .put("item", itemJson)
-                    .put("season", season)
-                    .put("episode", episode)
-                    .put("position", posMs.coerceAtLeast(0L) / 1000.0)
-                    .put("duration", durMs.coerceAtLeast(0L) / 1000.0)
-            )
+            val existing = progressByKey[key]
+            if (existing != null && existing.first >= timestampMs) return
+            val body = JSONObject()
+                .put("item", itemJson)
+                .put("season", season)
+                .put("episode", episode)
+                .put("position", posMs.coerceAtLeast(0L) / 1000.0)
+                .put("duration", durMs.coerceAtLeast(0L) / 1000.0)
+                .put("updated_at_ms", timestampMs)
+            progressByKey[key] = timestampMs to body
         }
         continueItems.forEach { c ->
             val isMovie = isMovieType(c.type)
             if (isMovie) {
-                addProgress(c.provider, c.mediaId, 0, 0, c.lastPositionMillis ?: 0L, c.durationMillis ?: 0L)
+                addProgress(c.provider, c.mediaId, 0, 0, c.lastPositionMillis ?: 0L, c.durationMillis ?: 0L, c.timestamp)
             } else {
-                addProgress(c.provider, c.mediaId, c.lastSeasonNumber ?: 1, c.lastEpisodeNumber ?: 1, c.lastPositionMillis ?: 0L, c.durationMillis ?: 0L)
+                addProgress(c.provider, c.mediaId, c.lastSeasonNumber ?: 1, c.lastEpisodeNumber ?: 1, c.lastPositionMillis ?: 0L, c.durationMillis ?: 0L, c.timestamp)
             }
         }
         episodes.forEach { e ->
-            addProgress(e.provider, e.mediaId, e.seasonNumber, e.episodeNumber, e.positionMillis, e.durationMillis)
+            addProgress(e.provider, e.mediaId, e.seasonNumber, e.episodeNumber, e.positionMillis, e.durationMillis, e.timestamp)
         }
+        val progress = JSONArray()
+        progressByKey.values.forEach { progress.put(it.second) }
 
         val state = AndroidAccountManager.sync(favorites, progress)
         applyServerStateToRoom(state)
+    }
+
+    private fun serverTimestampMs(row: JSONObject): Long {
+        val direct = row.optLong("updated_at_ms", 0L)
+        if (direct > 0L) return direct
+        val raw = row.optString("updated_at", "").trim()
+        if (raw.isEmpty()) return 0L
+        return runCatching {
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }.parse(raw.replace('T', ' ').trimEnd('Z').substringBefore('.'))?.time ?: 0L
+        }.getOrDefault(0L)
     }
 
     private suspend fun applyServerStateToRoom(state: JSONObject) {
@@ -1397,6 +1481,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        val latestContinue = HashMap<String, Pair<Long, ContinueWatchingItem>>()
         state.optJSONArray("progress")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val row = arr.optJSONObject(i) ?: continue
@@ -1405,36 +1490,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val episode = row.optInt("episode", 0)
                 val positionMs = (row.optDouble("position", 0.0) * 1000.0).toLong().coerceAtLeast(0L)
                 val durationMs = (row.optDouble("duration", 0.0) * 1000.0).toLong().coerceAtLeast(0L)
+                val serverTs = serverTimestampMs(row)
                 val parsed = entryFromServer(item, season, episode, row.optDouble("position", 0.0), row.optDouble("duration", 0.0)) ?: continue
                 val uniqueId = "${parsed.provider}_${parsed.mediaId}"
                 runCatching {
                     if (parsed.type == "movie") {
-                        val existing = dao.getById(uniqueId)
-                        if (existing == null || (existing.lastPositionMillis ?: 0L) <= 0L) {
-                            dao.insert(
-                                ContinueWatchingItem(
-                                    id = uniqueId,
-                                    provider = parsed.provider,
-                                    mediaId = parsed.mediaId,
-                                    name = parsed.name,
-                                    type = parsed.type,
-                                    slug = parsed.slug,
-                                    posterUrl = parsed.posterUrl,
-                                    year = parsed.year,
-                                    lastEpisodeId = null,
-                                    lastEpisodeNumber = null,
-                                    lastEpisodeName = null,
-                                    lastSeasonNumber = null,
-                                    timestamp = System.currentTimeMillis(),
-                                    lastPositionMillis = positionMs,
-                                    durationMillis = durationMs
-                                )
-                            )
+                        val candidate = ContinueWatchingItem(
+                            id = uniqueId,
+                            provider = parsed.provider,
+                            mediaId = parsed.mediaId,
+                            name = parsed.name,
+                            type = parsed.type,
+                            slug = parsed.slug,
+                            posterUrl = parsed.posterUrl,
+                            year = parsed.year,
+                            lastEpisodeId = null,
+                            lastEpisodeNumber = null,
+                            lastEpisodeName = null,
+                            lastSeasonNumber = null,
+                            timestamp = serverTs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                            lastPositionMillis = positionMs,
+                            durationMillis = durationMs
+                        )
+                        val best = latestContinue[uniqueId]
+                        if (best == null || serverTs > best.first) {
+                            latestContinue[uniqueId] = serverTs to candidate
                         }
                     } else if (season > 0 && episode > 0) {
                         val epId = episode.toLong()
                         val existing = episodeProgressDao.get(parsed.provider, parsed.mediaId, season, epId)
-                        if (existing == null || existing.positionMillis <= 0L) {
+                        val samePosition = existing != null &&
+                            kotlin.math.abs(existing.positionMillis - positionMs) <= 1500L &&
+                            kotlin.math.abs(existing.durationMillis - durationMs) <= 1500L
+                        val shouldUpdate = existing == null ||
+                            (samePosition && serverTs > 0L) ||
+                            (serverTs > 0L && serverTs > existing.timestamp) ||
+                            (existing.positionMillis <= 0L && serverTs > 0L)
+                        if (shouldUpdate) {
                             episodeProgressDao.upsert(
                                 EpisodeProgress(
                                     provider = parsed.provider,
@@ -1444,33 +1536,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     episodeNumber = episode,
                                     positionMillis = positionMs,
                                     durationMillis = durationMs,
-                                    timestamp = System.currentTimeMillis()
+                                    timestamp = serverTs.takeIf { it > 0L } ?: existing?.timestamp ?: System.currentTimeMillis()
                                 )
                             )
                         }
-                        val existingContinue = dao.getById(uniqueId)
-                        if (existingContinue == null || (existingContinue.lastPositionMillis ?: 0L) <= 0L) {
-                            dao.insert(
-                                ContinueWatchingItem(
-                                    id = uniqueId,
-                                    provider = parsed.provider,
-                                    mediaId = parsed.mediaId,
-                                    name = parsed.name,
-                                    type = parsed.type,
-                                    slug = parsed.slug,
-                                    posterUrl = parsed.posterUrl,
-                                    year = parsed.year,
-                                    lastEpisodeId = epId,
-                                    lastEpisodeNumber = episode,
-                                    lastEpisodeName = "Episodio $episode",
-                                    lastSeasonNumber = season,
-                                    timestamp = System.currentTimeMillis(),
-                                    lastPositionMillis = positionMs,
-                                    durationMillis = durationMs
-                                )
-                            )
+                        val candidate = ContinueWatchingItem(
+                            id = uniqueId,
+                            provider = parsed.provider,
+                            mediaId = parsed.mediaId,
+                            name = parsed.name,
+                            type = parsed.type,
+                            slug = parsed.slug,
+                            posterUrl = parsed.posterUrl,
+                            year = parsed.year,
+                            lastEpisodeId = epId,
+                            lastEpisodeNumber = episode,
+                            lastEpisodeName = "Episodio $episode",
+                            lastSeasonNumber = season,
+                            timestamp = serverTs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                            lastPositionMillis = positionMs,
+                            durationMillis = durationMs
+                        )
+                        val best = latestContinue[uniqueId]
+                        if (best == null || serverTs > best.first) {
+                            latestContinue[uniqueId] = serverTs to candidate
                         }
                     }
+                }
+            }
+        }
+        latestContinue.forEach { (uniqueId, pair) ->
+            val (serverTs, candidate) = pair
+            runCatching {
+                val existing = dao.getById(uniqueId)
+                val differentEpisode = existing != null &&
+                    (existing.lastSeasonNumber != candidate.lastSeasonNumber ||
+                        existing.lastEpisodeNumber != candidate.lastEpisodeNumber)
+                val shouldUpdate = existing == null ||
+                    (serverTs > 0L && serverTs > existing.timestamp) ||
+                    (serverTs > 0L && serverTs == existing.timestamp && differentEpisode) ||
+                    ((existing.lastPositionMillis ?: 0L) <= 0L && serverTs >= existing.timestamp)
+                if (shouldUpdate) {
+                    dao.insert(candidate.copy(timestamp = serverTs.takeIf { it > 0L } ?: existing?.timestamp ?: System.currentTimeMillis()))
                 }
             }
         }

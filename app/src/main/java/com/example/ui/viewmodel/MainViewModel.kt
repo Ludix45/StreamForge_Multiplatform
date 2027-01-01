@@ -576,8 +576,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         _seasons.value = scSeasons
                         if (scSeasons.isNotEmpty()) {
                             val targetSeason = desiredSeason ?: scSeasons.first().number
-                            _selectedSeasonNumber.value = targetSeason
-                            loadEpisodesForSc(targetItem, targetSeason)
+                            val targetSn = scSeasons.find { it.number == targetSeason } ?: scSeasons.first()
+                            _selectedSeasonNumber.value = targetSn.number
+                            loadEpisodesForSc(targetItem, targetSn.number)
                         }
                     }
                     "EuroStreaming" -> {
@@ -674,6 +675,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             try {
+                // I titoli di catalogo caricano le stagioni da Cinemeta in selectMediaItem:
+                // qui vanno letti gli episodi già associati alla stagione, non riscaricati
+                // dall'ID del provider (che per StreamingCommunity non corrisponde al catalogo).
+                if (Scraper.isCatalogItem(item) && _selectedProvider.value != "AnimeWorld" && _selectedProvider.value != "AnimeUnity") {
+                    val targetSeason = _seasons.value.find { it.number == seasonNumber }
+                    _episodes.value = targetSeason?.episodes ?: emptyList()
+                    return@launch
+                }
                 when (_selectedProvider.value) {
                     "StreamingCommunity" -> {
                         loadEpisodesForSc(item, seasonNumber)

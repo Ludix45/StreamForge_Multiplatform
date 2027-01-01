@@ -30,7 +30,7 @@ data class DesktopUpdateInfo(
 object DesktopUpdater {
     private const val REPO = "Ludix45/StreamForge_Multiplatform"
     private const val RELEASES_URL = "https://api.github.com/repos/$REPO/releases?per_page=50"
-    const val CURRENT_VERSION = "1.4.8"
+    const val CURRENT_VERSION = "1.4.9"
 
     val currentVersion: String get() = System.getProperty("APP_VERSION")?.takeIf { it.isNotBlank() } ?: CURRENT_VERSION
 

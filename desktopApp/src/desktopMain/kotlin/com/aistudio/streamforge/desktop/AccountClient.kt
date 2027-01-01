@@ -802,7 +802,7 @@ object DesktopAccountManager {
         val builder = Request.Builder()
             .url("$baseUrl/api.php?action=$encodedAction")
             .header("Accept", "application/json")
-            .header("User-Agent", "StreamForge-Desktop/1.4.8")
+            .header("User-Agent", "StreamForge-Desktop/1.4.9")
         if (bearer != null) {
             builder.header("Authorization", "Bearer $bearer")
         }
